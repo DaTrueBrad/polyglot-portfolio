@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Design System Preview</title>
+    <!-- Mocking the host app's design tokens for the preview -->
+    <style>
+      :root {
+        --bg-primary: #0f172a;
+        --text-main: #f8fafc;
+        --brand-primary: #00dc82;
+        --brand-secondary: #d946ef;
+        --text-muted: #94a3b8;
+        --text-inverse: #0f172a;
+      }
+      body {
+        background-color: var(--bg-primary);
+        color: var(--text-main);
+        font-family: sans-serif;
+        padding: 4rem;
+      }
+      .preview-section {
+        margin-bottom: 3rem;
+      }
+      .preview-section h2 {
+        border-bottom: 1px solid #334155;
+        padding-bottom: 0.5rem;
+        margin-bottom: 1.5rem;
+      }
+      .demo-grid {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Design System Kitchen Sink</h1>
+    <p>Testing our native Web Components.</p>
+
+    <div class="preview-section">
+      <h2>Base Button</h2>
+      <div class="demo-grid">
+        <base-button>Primary Action</base-button>
+        <base-button variant="outline">Outline Action</base-button>
+        <base-button variant="ghost">Ghost Action</base-button>
+        <base-button disabled>Disabled State</base-button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

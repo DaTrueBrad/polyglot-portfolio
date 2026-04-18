@@ -1,0 +1,7 @@
+{
+  "title": "Design System",
+  "description": "Framework-agnostic UI library built with Vue 3 and Custom Elements.",
+  "category": "Frontend",
+  "level": "Intermediate",
+  "tech": ["Vue 3", "TypeScript", "Vite", "Web Components"]
+}

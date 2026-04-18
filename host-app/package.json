@@ -1,0 +1,18 @@
+{
+  "name": "host-app",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "predev": "node ../scripts/generate-projects.js",
+    "prebuild": "node ../scripts/generate-projects.js",
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "nuxt": "^4.4.2",
+    "vue": "^3.5.32",
+    "vue-router": "^5.0.4"
+  }
+}

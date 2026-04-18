@@ -1,0 +1,7 @@
+{
+  "title": "ML Pipeline",
+  "description": "Real-time data processing and predictive modeling with Python.",
+  "category": "Data Science",
+  "level": "Advanced",
+  "tech": ["Python", "FastAPI", "Scikit-Learn", "Docker"]
+}
