@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref, watch, onMounted, onUnmounted, computed } from 'vue';
+
 /**
  * Design System Explorer
  * 
@@ -8,31 +10,99 @@
 
 const components = [
   { 
+    name: 'BaseAccordion', 
+    tag: 'base-accordion', 
+    principles: ['ARIA Expanded', 'Aria Controls', 'Animation States'],
+    usage: '<base-accordion title="How does it work?">It uses Custom Elements!</base-accordion>'
+  },
+  { 
+    name: 'BaseAvatar', 
+    tag: 'base-avatar', 
+    principles: ['Fallback Initials', 'Broken Image Handling', 'Circular Clipping'],
+    usage: '<base-avatar name="John Doe" size="md"></base-avatar>'
+  },
+  { 
     name: 'BaseButton', 
     tag: 'base-button', 
     principles: ['Shadow DOM Encapsulation', 'Hover/Active States', 'Accessibility'],
     usage: '<base-button variant="primary">Click Me</base-button>'
   },
   { 
-    name: 'BaseInput', 
-    tag: 'base-input', 
-    principles: ['Input State Management', 'Native Event Bubbling'],
-    usage: '<base-input label="Username" placeholder="Enter name..."></base-input>'
-  },
-  { 
     name: 'BaseCard', 
     tag: 'base-card', 
     principles: ['Native Slot Architecture', 'Layout Hierarchy'],
-    usage: '<base-card>\n  <h3 slot="header">Header</h3>\n  Body Content\n</base-card>'
+    usage: '<base-card><h3 slot="header">Header</h3>Body Content</base-card>'
+  },
+  { 
+    name: 'BaseChip', 
+    tag: 'base-chip', 
+    principles: ['Interactive States', 'ARIA Role Button', 'Removable Pattern'],
+    usage: '<base-chip label="Vue.js" active clickable></base-chip>'
+  },
+  { 
+    name: 'BaseInput', 
+    tag: 'base-input', 
+    principles: ['Input State Management', 'Native Event Bubbling', 'ARIA Accessibility'],
+    usage: '<base-input label="Professional Label" hint="Keep it short" placeholder="Type something..."></base-input>'
+  },
+  { 
+    name: 'BaseModal', 
+    tag: 'base-modal', 
+    principles: ['Focus Trapping', 'Keyboard Support (ESC)', 'ARIA Dialog'],
+    usage: '<base-modal :show="isOpen" title="Welcome" @close="isOpen = false">Modal Content</base-modal>'
+  },
+  { 
+    name: 'BaseProgress', 
+    tag: 'base-progress', 
+    principles: ['ARIA Role Progressbar', 'Dynamic Sizing', 'Visual Percentage'],
+    usage: '<base-progress :value="60" label="Project Completion" show-value></base-progress>'
+  },
+  { 
+    name: 'BaseTabs', 
+    tag: 'base-tabs', 
+    principles: ['W3C Tab Pattern', 'Keyboard Navigation', 'ARIA Selected'],
+    usage: '<base-tabs :tabs=\'["Tab 1", "Tab 2"]\'>\n  <div slot="tab-0">Content 1</div>\n  <div slot="tab-1">Content 2</div>\n</base-tabs>'
+  },
+  { 
+    name: 'BaseToast', 
+    tag: 'base-toast', 
+    principles: ['ARIA Live Status', 'Animated Transitions', 'Variant Styles'],
+    usage: '<base-toast message="Success!" type="success" :show="true"></base-toast>'
+  },
+  { 
+    name: 'BaseTooltip', 
+    tag: 'base-tooltip', 
+    principles: ['ARIA Describedby', 'Positioning Logic', 'Focus/Hover Triggers'],
+    usage: '<base-tooltip text="Helpful info" position="top">\n  <span>Hover me</span>\n</base-tooltip>'
   }
 ]
 
 const activeComponent = ref(components[0])
 const isInitializing = ref(true)
 
+// Demo states
+const isModalOpen = ref(false)
+const isToastVisible = ref(false)
+const inputError = ref('')
+const inputValue = ref('')
+const progressValue = ref(45)
+let progressInterval: any = null
+
+const showToast = () => {
+  isToastVisible.value = true
+  setTimeout(() => {
+    isToastVisible.value = false
+  }, 3000)
+}
+
+const validateInput = (e: any) => {
+  inputValue.value = e.target.value
+  inputError.value = inputValue.value.length < 3 ? 'Too short!' : ''
+}
+
 // Sync active component with URL hash
 watch(activeComponent, (newVal) => {
-  if (!isInitializing.value) {
+  if (newVal && !isInitializing.value) {
     window.location.hash = newVal.tag
   }
 })
@@ -44,10 +114,19 @@ onMounted(() => {
     if (found) activeComponent.value = found
   }
   
+  // Animate progress bar demo
+  progressInterval = setInterval(() => {
+    progressValue.value = (progressValue.value + 5) % 105
+  }, 2000)
+
   // A tiny delay to ensure everything is rendered before showing
   setTimeout(() => {
     isInitializing.value = false
   }, 100)
+})
+
+onUnmounted(() => {
+  if (progressInterval) clearInterval(progressInterval)
 })
 </script>
 
@@ -65,7 +144,7 @@ onMounted(() => {
         <button 
           v-for="comp in components" 
           :key="comp.name"
-          :class="['nav-item', { active: activeComponent.name === comp.name }]"
+          :class="['nav-item', { active: activeComponent?.name === comp.name }]"
           @click="activeComponent = comp"
         >
           {{ comp.name }}
@@ -73,7 +152,7 @@ onMounted(() => {
       </nav>
     </aside>
 
-    <main class="main-content">
+    <main class="main-content" v-if="activeComponent">
       <section class="intro">
         <h1>{{ activeComponent.name }}</h1>
         <div class="tag-cloud">
@@ -86,25 +165,120 @@ onMounted(() => {
       <section class="preview-box">
         <div class="preview-header">Live Preview</div>
         <div class="preview-area">
-          <!-- Dynamically rendering the custom elements -->
-          <div v-if="activeComponent.tag === 'base-button'" class="demo-stack">
-            <base-button>Primary</base-button>
-            <base-button variant="outline">Outline</base-button>
-            <base-button variant="ghost">Ghost</base-button>
-            <base-button disabled>Disabled</base-button>
-          </div>
+          <ClientOnly>
+            <!-- Dynamically rendering the custom elements -->
+            <div v-if="activeComponent.tag === 'base-accordion'" class="demo-stack full-width">
+              <base-accordion title="What are Custom Elements?">
+                Custom elements provide a way for authors to build their own fully-featured DOM elements.
+              </base-accordion>
+              <base-accordion title="Is this accessible?">
+                Yes! It uses ARIA attributes like aria-expanded and aria-controls to ensure screen readers can navigate it correctly.
+              </base-accordion>
+            </div>
 
-          <div v-if="activeComponent.tag === 'base-input'" class="demo-stack">
-            <base-input label="Professional Label" placeholder="Type something..."></base-input>
-          </div>
+            <div v-if="activeComponent.tag === 'base-avatar'" class="demo-stack">
+              <base-avatar name="Brady Bott" size="lg"></base-avatar>
+              <base-avatar name="Vue JS" size="md"></base-avatar>
+              <base-avatar name="John Doe" size="sm"></base-avatar>
+            </div>
 
-          <div v-if="activeComponent.tag === 'base-card'" class="demo-stack">
-            <base-card>
-              <h3 slot="header">Architecture Card</h3>
-              <p>This content is injected via a native Web Component slot.</p>
-              <small slot="footer">Last updated: Today</small>
-            </base-card>
-          </div>
+            <div v-if="activeComponent.tag === 'base-button'" class="demo-stack">
+              <base-button>Primary</base-button>
+              <base-button variant="outline">Outline</base-button>
+              <base-button variant="ghost">Ghost</base-button>
+              <base-button disabled>Disabled</base-button>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-card'" class="demo-stack">
+              <base-card>
+                <h3 slot="header">Architecture Card</h3>
+                <p>This content is injected via a native Web Component slot.</p>
+                <small slot="footer">Last updated: Today</small>
+              </base-card>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-chip'" class="demo-stack">
+              <base-chip label="Static Tag"></base-chip>
+              <base-chip label="Clickable" clickable="true"></base-chip>
+              <base-chip label="Active" active="true" clickable="true"></base-chip>
+              <base-chip label="Removable" removable="true"></base-chip>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-input'" class="demo-stack full-width">
+              <base-input 
+                label="Interactive Validation" 
+                placeholder="Type more than 3 chars..."
+                :error="inputError"
+                hint="Try typing something short to see the error state"
+                @input="validateInput"
+              ></base-input>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-modal'" class="demo-stack">
+              <base-button @click="isModalOpen = true">Open Modal</base-button>
+              <base-modal 
+                :show="isModalOpen" 
+                title="Design System Modal" 
+                @close="isModalOpen = false"
+              >
+                <p>This modal is a Vue Custom Element with focus trapping and ESC key support.</p>
+                <div slot="footer">
+                  <base-button variant="ghost" @click="isModalOpen = false">Cancel</base-button>
+                  <base-button @click="isModalOpen = false">Confirm</base-button>
+                </div>
+              </base-modal>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-progress'" class="demo-stack full-width">
+              <base-progress 
+                label="Overall System Health" 
+                :value="progressValue" 
+                show-value
+              ></base-progress>
+              <base-progress 
+                label="Primary Skills" 
+                :value="85" 
+                show-value
+              ></base-progress>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-tabs'" class="demo-stack full-width">
+              <base-tabs :tabs='["Overview", "Features", "Code"]'>
+                <div slot="tab-0">
+                  <p>Our design system is built with Vue Custom Elements for maximum portability.</p>
+                </div>
+                <div slot="tab-1">
+                  <ul>
+                    <li>Shadow DOM encapsulation</li>
+                    <li>ARIA compliant</li>
+                    <li>CSS Variable driven</li>
+                  </ul>
+                </div>
+                <div slot="tab-2">
+                  <code>&lt;base-tabs&gt;...&lt;/base-tabs&gt;</code>
+                </div>
+              </base-tabs>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-toast'" class="demo-stack">
+              <base-button @click="showToast">Trigger Success Toast</base-button>
+              <base-toast 
+                message="Project successfully updated!" 
+                type="success" 
+                :show="isToastVisible"
+                @close="isToastVisible = false"
+              ></base-toast>
+            </div>
+
+            <div v-if="activeComponent.tag === 'base-tooltip'" class="demo-stack">
+              <base-tooltip text="Click to send email" position="top">
+                <base-button variant="outline">Contact Me</base-button>
+              </base-tooltip>
+              <base-tooltip text="This is a bottom tooltip" position="bottom">
+                <span style="color: var(--brand-primary); cursor: help;">Help Info</span>
+              </base-tooltip>
+            </div>
+          </ClientOnly>
         </div>
       </section>
 
@@ -255,6 +429,12 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+.full-width {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+
 .usage {
   margin-bottom: var(--space-8);
 }
@@ -266,6 +446,7 @@ onMounted(() => {
   color: var(--brand-primary);
   font-family: monospace;
   overflow-x: auto;
+  white-space: pre-wrap;
 }
 
 .principles-grid {

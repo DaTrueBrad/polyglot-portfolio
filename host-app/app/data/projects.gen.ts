@@ -25,6 +25,19 @@ export const projects = [
       "Scikit-Learn",
       "Docker"
     ]
+  },
+  {
+    "slug": "task-queue",
+    "title": "Distributed Task Queue",
+    "description": "A polyglot background processing system using Node.js, Go, and Redis to handle asynchronous tasks at scale.",
+    "category": "Systems Engineering",
+    "level": "Intermediate",
+    "tech": [
+      "Go",
+      "Node.js",
+      "Redis",
+      "Docker"
+    ]
   }
 ] as const;
 
