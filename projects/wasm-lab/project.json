@@ -1,0 +1,7 @@
+{
+  "title": "Rust/Wasm Physics Lab",
+  "description": "Real-time 2D spatial-hashed flocking & gravity simulation sharing zero-copy WebAssembly linear memory with HTML5 Canvas, benchmarked live against pure JavaScript.",
+  "category": "Systems Engineering",
+  "level": "Advanced",
+  "tech": ["Rust", "WebAssembly", "wasm-bindgen", "Nginx", "Docker"]
+}

@@ -1,14 +1,24 @@
 /**
- * Nuxt Client Plugin
- * 
- * We use the standard ES build now, which contains everything
- * needed to register the components.
+ * Nuxt Client Plugin — Runtime Micro-Frontend Loader
+ *
+ * Dynamically imports the self-contained Web Components ES bundle from
+ * the design-system container URL (configured via NUXT_PUBLIC_DESIGN_SYSTEM_URL).
+ * This decouples host-app builds from design-system deployments.
  */
 export default defineNuxtPlugin(async () => {
-  if (process.client) {
-    // Importing the self-contained ES build
-    await import('../../../projects/design-system/dist/design-system.js')
-    
-    console.log('Design System Plugin: Custom Elements Registered (Bundled Build).')
+  if (!import.meta.client) return
+
+  const { designSystemUrl } = useRuntimeConfig().public
+
+  if (!designSystemUrl) {
+    console.warn('Design System Plugin: NUXT_PUBLIC_DESIGN_SYSTEM_URL is not set.')
+    return
+  }
+
+  try {
+    await import(/* @vite-ignore */ designSystemUrl)
+    console.log(`Design System Plugin: Custom Elements registered from ${designSystemUrl}`)
+  } catch (error) {
+    console.error(`Design System Plugin: Failed to load bundle from ${designSystemUrl}`, error)
   }
 })

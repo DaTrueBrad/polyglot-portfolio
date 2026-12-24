@@ -1,0 +1,85 @@
+{
+  "title": "Systems Engineering in Practice (Pre-Converted Excerpt)",
+  "chapter": "Chapter 4: Bounded Concurrency & Backpressure",
+  "gemini_model": "gemini-2.5-flash",
+  "voices": {
+    "prose": "af_heart",
+    "code": "am_adam"
+  },
+  "signpost_mode": "both",
+  "sample_rate": 24000,
+  "total_duration_ms": 70716,
+  "raw_markdown": "# Chapter 4: Bounded Concurrency & Backpressure\n\nUnbounded task queues fail silently under bursty traffic when `queue_depth != 0` grows faster than workers drain it. By inserting an `O(1)` semaphore ahead of the worker pool, callers experience predictable backpressure instead of cascading memory exhaustion.\n\n```python\nasync def bounded_map(items, worker, max_concurrency: int = 8):\n    sem = asyncio.Semaphore(max_concurrency)\n\n    async def _run(item):\n        async with sem:\n            return await worker(item)\n\n    return await asyncio.gather(*(_run(x) for x in items))\n```\n\nChoosing the right concurrency policy depends on whether latency spikes should shed load early or buffer work across transient bursts.\n\n| Strategy | Memory Bound | Backpressure | Best Fit |\n| :--- | :--- | :--- | :--- |\n| Unbounded Queue | Unbounded (OOM risk) | None | Never in production |\n| Bounded Semaphore | Strict O(k) ceiling | Smooth caller throttling | API workers & GPU jobs |\n| Drop-Oldest Ring | Fixed buffer size | Sheds stale items | Real-time telemetry |\n",
+  "chunks": [
+    {
+      "chunk_id": "ch04_0001",
+      "kind": "heading",
+      "voice": "af_heart",
+      "chimes": false,
+      "language": null,
+      "source_label": "Docling H1 -> Chapter Marker",
+      "raw_text": "Chapter 4: Bounded Concurrency & Backpressure",
+      "spoken_text": "Chapter 4. Bounded Concurrency and Backpressure.",
+      "content_hash": "fdd3ca524e8c",
+      "start_ms": 0,
+      "end_ms": 3374,
+      "duration_ms": 3374
+    },
+    {
+      "chunk_id": "ch04_0002",
+      "kind": "prose",
+      "voice": "af_heart",
+      "chimes": false,
+      "language": null,
+      "source_label": "Regex Technical Normalizer (Direct TTS)",
+      "raw_text": "Unbounded task queues fail silently under bursty traffic when `queue_depth != 0` grows faster than workers drain it. By inserting an `O(1)` semaphore ahead of the worker pool, callers experience predictable backpressure instead of cascading memory exhaustion.",
+      "spoken_text": "Unbounded task queues fail silently under bursty traffic when queue_depth not equal to 0 grows faster than workers drain it. By inserting an big O of 1 semaphore ahead of the worker pool, callers experience predictable backpressure instead of cascading memory exhaustion.",
+      "content_hash": "c60dff139616",
+      "start_ms": 3774,
+      "end_ms": 18220,
+      "duration_ms": 14446
+    },
+    {
+      "chunk_id": "ch04_0003",
+      "kind": "code",
+      "voice": "am_adam",
+      "chimes": true,
+      "language": "python",
+      "source_label": "Gemini 2.5 Flash Narration + Dual Voice & Chimes",
+      "raw_text": "async def bounded_map(items, worker, max_concurrency: int = 8):\n    sem = asyncio.Semaphore(max_concurrency)\n\n    async def _run(item):\n        async with sem:\n            return await worker(item)\n\n    return await asyncio.gather(*(_run(x) for x in items))",
+      "spoken_text": "To cap in-flight work without rewriting every downstream caller, this Python helper wraps an asynchronous worker inside a semaphore configured for eight concurrent slots. Each task acquires a permit before invoking the worker and releases it automatically when finished, allowing asyncio gather to fan out the entire batch while guaranteeing memory usage stays strictly bounded.",
+      "content_hash": "c57a036b62f2",
+      "start_ms": 18620,
+      "end_ms": 38497,
+      "duration_ms": 19877
+    },
+    {
+      "chunk_id": "ch04_0004",
+      "kind": "prose",
+      "voice": "af_heart",
+      "chimes": false,
+      "language": null,
+      "source_label": "Prose Passthrough (Direct TTS)",
+      "raw_text": "Choosing the right concurrency policy depends on whether latency spikes should shed load early or buffer work across transient bursts.",
+      "spoken_text": "Choosing the right concurrency policy depends on whether latency spikes should shed load early or buffer work across transient bursts.",
+      "content_hash": "dc9e35a06807",
+      "start_ms": 38897,
+      "end_ms": 45206,
+      "duration_ms": 6309
+    },
+    {
+      "chunk_id": "ch04_0005",
+      "kind": "table",
+      "voice": "am_adam",
+      "chimes": true,
+      "language": null,
+      "source_label": "Gemini 2.5 Flash Table Summary + Dual Voice & Chimes",
+      "raw_text": "| Strategy | Memory Bound | Backpressure | Best Fit |\n| :--- | :--- | :--- | :--- |\n| Unbounded Queue | Unbounded (OOM risk) | None | Never in production |\n| Bounded Semaphore | Strict O(k) ceiling | Smooth caller throttling | API workers & GPU jobs |\n| Drop-Oldest Ring | Fixed buffer size | Sheds stale items | Real-time telemetry |",
+      "spoken_text": "The table here compares three concurrency control strategies across memory safety, backpressure, and ideal workload fit. An unbounded queue risks out-of-memory crashes under load, whereas a bounded semaphore enforces a strict memory ceiling by smoothly throttling callers, making it ideal for API workers and GPU jobs. When real-time freshness matters most, a drop-oldest ring buffer keeps memory fixed by shedding stale items.",
+      "content_hash": "1e6d490b1cd0",
+      "start_ms": 45606,
+      "end_ms": 70716,
+      "duration_ms": 25110
+    }
+  ]
+}

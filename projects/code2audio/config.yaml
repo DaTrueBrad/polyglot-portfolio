@@ -1,0 +1,118 @@
+# Code2Audio default configuration (Gemini API + Kokoro-82M on Cloud Run L4 GPU)
+# Any value here can be overridden via CLI flags, env vars, or a custom --config file.
+
+workspace_root: "./workspace"
+
+parser:
+  # Extract figures/diagrams as PNGs into 01_figures/ for multimodal Gemini narration
+  extract_figures: false
+  images_scale: 2.0
+  # Merge adjacent fenced code blocks split across page breaks
+  merge_adjacent_code_blocks: true
+  # Enable OCR for scanned PDFs (Docling default is true; set false for faster born-digital PDFs)
+  do_ocr: true
+
+chunker:
+  # Heading level that starts a new audiobook chapter (1 = H1 '#', 2 = H2 '##')
+  chapter_heading_level: 1
+  # Target character range for prose chunks (keeps Kokoro TTS pacing stable)
+  min_prose_chars: 400
+  max_prose_chars: 600
+  # Number of preceding/following prose paragraphs attached as LLM context for code/table/figure chunks
+  context_before_paragraphs: 2
+  context_after_paragraphs: 1
+  # How to handle front matter (title, copyright, praise, TOC, preface): "synopsis", "skip", or "keep"
+  front_matter_mode: "synopsis"
+  # How to handle back matter (bibliography, index, glossary, exercise answers): "outro", "skip", or "keep"
+  back_matter_mode: "outro"
+  # Max characters of front/back matter sent to Gemini for synopsis/outro generation
+  max_matter_chars: 6000
+  # Extra regex replacements applied during prose normalization (pattern -> spoken replacement)
+  custom_replacements: []
+
+narrator:
+  gemini_api_base_url: "https://generativelanguage.googleapis.com/v1beta"
+  model: "gemini-2.5-flash"
+  # Optional separate multimodal model for figures (defaults to `model` since Gemini is natively multimodal)
+  vision_model: null
+  temperature: 0.3
+  timeout_seconds: 120.0
+  max_retries: 4
+  # Save 03_script.json every N narrated chunks so interrupted runs resume cleanly
+  checkpoint_interval: 5
+  code_system_prompt: |
+    You are narrating a software engineering audiobook. Your job is to explain a code block to a listener who cannot see the screen.
+
+    Rules:
+    - Write strictly for the ear: use natural, conversational prose.
+    - NEVER use Markdown, bullet points, numbered lists, or backticks.
+    - NEVER read raw syntax, punctuation, or boilerplate line-by-line.
+    - Use the surrounding context to explain WHY the author included this code and WHAT key concept or pattern it demonstrates.
+    - Vary your opening transitions naturally (avoid repeating the same stock phrase).
+    - Keep short snippets (under 15 lines) to 2-3 punchy sentences; keep larger algorithms or classes to one concise paragraph.
+  table_system_prompt: |
+    You are narrating a software engineering audiobook. Your job is to summarize a Markdown table to a listener who cannot see the screen.
+
+    Rules:
+    - Write strictly for the ear: use natural, conversational prose.
+    - NEVER use Markdown, pipes, bullet points, numbered lists, or backticks.
+    - Never read cell-by-cell grid coordinates; instead highlight the structure, key comparisons, trade-offs, and notable outliers.
+    - Start with a brief, natural transition (e.g., "The table here compares...").
+    - Keep the summary concise and clear—typically 2 to 5 sentences depending on table size.
+  figure_system_prompt: |
+    You are narrating a software engineering audiobook. Your job is to describe a technical diagram or architecture figure to a listener who cannot see the screen.
+
+    Rules:
+    - Write strictly for the ear: use natural, conversational prose.
+    - NEVER use Markdown, bullet points, numbered lists, or backticks.
+    - Explain the components, data flow, and relationships shown in the diagram, tying them back to the surrounding text.
+    - Start with a brief, natural transition (e.g., "The diagram illustrates...").
+    - Keep the explanation to one concise paragraph.
+  front_matter_system_prompt: |
+    You are opening a software engineering audiobook. Below is the book's front matter (title page, copyright, praise, table of contents, foreword, or preface).
+
+    Rules:
+    - Write a crisp, engaging 30-to-60 second spoken overview (roughly 4 to 6 sentences) that introduces the book's title, author(s), core premise, and major themes.
+    - Completely ignore copyright notices, ISBNs, publisher addresses, legal boilerplate, trademark lists, and page numbers.
+    - End with a brief, natural transition into the start of the book.
+    - Write strictly for the ear: NEVER use Markdown, bullet points, numbered lists, or backticks.
+  back_matter_system_prompt: |
+    You are closing a software engineering audiobook. Below is an excerpt of the book's back matter (bibliography, index, glossary, or exercise answers).
+
+    Rules:
+    - Write a brief, warm 1-to-2 sentence spoken outro noting that the main chapters have concluded and mentioning what reference material is included in the print edition.
+    - NEVER read bibliography entries, index terms, or exercise answers.
+    - Write strictly for the ear: NEVER use Markdown, bullet points, or lists.
+
+synthesizer:
+  # Kokoro language code: 'a' = American English, 'b' = British English
+  lang_code: "a"
+  # Primary voice for author prose & headings
+  voice: "af_heart"
+  # Secondary voice for Gemini code/table/figure explanations (set equal to voice to keep single voice)
+  code_voice: "am_adam"
+  speed: 1.0
+  sample_rate: 24000
+  # Signposting mode for code/table/figure chunks: "voice", "chimes", "both", or "none"
+  signpost_mode: "both"
+  code_start_chime: "assets/code_start.wav"
+  code_end_chime: "assets/code_end.wav"
+  chime_padding_ms: 250
+  # Optional Kokoro device override: null (auto CUDA/MPS/CPU), "cuda", or "cpu"
+  device: null
+  # Batch consecutive short prose chunks to speed up synthesis on large books (0 = disabled)
+  batch_prose_chars: 1800
+
+packager:
+  # Silence gap inserted between consecutive chunks within a chapter
+  paragraph_gap_ms: 400
+  # Silence gap inserted before a new chapter heading
+  chapter_gap_ms: 1200
+  # AAC output bitrate for .m4b encoding
+  bitrate: "64k"
+  # Output sample rate & channels for AAC encoding
+  sample_rate: 24000
+  channels: 1
+  # Optional metadata overrides
+  author: "Unknown Author"
+  genre: "Audiobook"

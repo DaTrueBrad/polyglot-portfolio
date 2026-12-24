@@ -1,0 +1,7 @@
+{
+  "title": "Code2Audio",
+  "description": "Staged PDF-to-audiobook pipeline using Docling, Gemini API narration, Kokoro-82M neural TTS, and scale-to-zero Cloud Run L4 GPU Jobs.",
+  "category": "AI & Cloud Systems",
+  "level": "Advanced",
+  "tech": ["Python", "FastAPI", "Gemini API", "Kokoro-82M", "Cloud Run GPU", "FFmpeg"]
+}

@@ -45,8 +45,10 @@ const id = `tooltip-${Math.random().toString(36).slice(2, 9)}`;
 
 .tooltip-content {
   position: absolute;
-  background: var(--text-h, #08060d);
-  color: #fff;
+  background: var(--bg-elevated, #151a23);
+  color: var(--text-main, #eef2f7);
+  border: 1px solid var(--border-color, #232c3b);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   padding: 0.5rem 0.75rem;
   border-radius: 4px;
   font-size: 0.75rem;
@@ -73,7 +75,7 @@ const id = `tooltip-${Math.random().toString(36).slice(2, 9)}`;
   top: 100%;
   left: 50%;
   transform: translateX(-50%);
-  border-top-color: var(--text-h, #08060d);
+  border-top-color: var(--bg-elevated, #151a23);
 }
 
 /* Position: Bottom */
@@ -86,6 +88,6 @@ const id = `tooltip-${Math.random().toString(36).slice(2, 9)}`;
   bottom: 100%;
   left: 50%;
   transform: translateX(-50%);
-  border-bottom-color: var(--text-h, #08060d);
+  border-bottom-color: var(--bg-elevated, #151a23);
 }
 </style>

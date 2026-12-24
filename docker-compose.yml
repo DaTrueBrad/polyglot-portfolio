@@ -1,0 +1,131 @@
+services:
+  design-system:
+    build:
+      context: ./projects/design-system
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8080"
+    environment:
+      - PORT=8080
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  ml-pipeline:
+    build:
+      context: ./projects/ml-pipeline
+      dockerfile: Dockerfile
+    ports:
+      - "8082:8080"
+    environment:
+      - PORT=8080
+
+  task-queue-redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  task-queue-api:
+    build:
+      context: ./projects/task-queue/api
+      dockerfile: Dockerfile
+    ports:
+      - "8083:8080"
+    environment:
+      - PORT=8080
+      - REDIS_HOST=task-queue-redis
+      - REDIS_PORT=6379
+    depends_on:
+      task-queue-redis:
+        condition: service_healthy
+
+  task-queue-worker:
+    build:
+      context: ./projects/task-queue/worker
+      dockerfile: Dockerfile
+    environment:
+      - REDIS_HOST=task-queue-redis
+      - REDIS_PORT=6379
+      - CONCURRENCY=3
+    depends_on:
+      task-queue-redis:
+        condition: service_healthy
+
+  wasm-lab:
+    build:
+      context: ./projects/wasm-lab
+      dockerfile: Dockerfile
+    ports:
+      - "8084:8080"
+    environment:
+      - PORT=8080
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  code2audio-api:
+    build:
+      context: ./projects/code2audio
+      dockerfile: Dockerfile.api
+    ports:
+      - "8085:8080"
+    environment:
+      - PORT=8080
+      - STUDIO_PASSPHRASE=local-dev-pass
+      - CODE2AUDIO_DISPATCHER=local
+      - CODE2AUDIO_DATA_DIR=/tmp/code2audio-data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  hello-world:
+    build:
+      context: ./projects/hello-world
+      dockerfile: Dockerfile
+    ports:
+      - "8086:8080"
+    environment:
+      - PORT=8080
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  host-app:
+    build:
+      context: .
+      dockerfile: host-app/Dockerfile
+    ports:
+      - "3000:8080"
+    environment:
+      - PORT=8080
+      # Browser-facing URLs (resolved by the user's browser, not inside Docker)
+      - NUXT_PUBLIC_DESIGN_SYSTEM_URL=http://localhost:8081/design-system.js
+      - NUXT_PUBLIC_ML_API_URL=http://localhost:8082
+      - NUXT_PUBLIC_TASK_QUEUE_API_URL=http://localhost:8083
+      - NUXT_PUBLIC_WASM_LAB_URL=http://localhost:8084
+      - NUXT_PUBLIC_CODE2AUDIO_API_URL=http://localhost:8085
+      - NUXT_PUBLIC_HELLO_WORLD_URL=http://localhost:8086
+    depends_on:
+      design-system:
+        condition: service_healthy
+      ml-pipeline:
+        condition: service_started
+      task-queue-api:
+        condition: service_started
+      wasm-lab:
+        condition: service_healthy
+      code2audio-api:
+        condition: service_healthy
+      hello-world:
+        condition: service_healthy

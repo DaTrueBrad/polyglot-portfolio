@@ -1,0 +1,974 @@
+# ==============================================================================
+# Polyglot Portfolio — Path-Filtered CI/CD to Google Cloud Run
+# ==============================================================================
+#
+# Architecture:
+#   Monorepo orchestrating 5 independent containers on Google Cloud Run:
+#     1. design-system  (projects/design-system/**) -> Vue 3 Web Components MFE (Nginx)
+#     2. ml-pipeline    (projects/ml-pipeline/**)   -> Python FastAPI + NumPy/Scikit-Learn
+#     3. task-queue     (projects/task-queue/**)    -> Multi-container Pod: Node API + Go Worker + Redis
+#     4. wasm-lab       (projects/wasm-lab/**)      -> Rust -> WebAssembly Physics Engine (Nginx)
+#     5. host-app       (host-app/**, scripts/**, projects/*/project.json) -> Nuxt 4 SSR Shell
+#
+#   On push to `main`, `dorny/paths-filter@v3` inspects the commit diff so ONLY
+#   modified services are rebuilt and redeployed. Whenever `host-app` deploys,
+#   it runs AFTER any backend deployments and dynamically queries live Cloud Run
+#   service URLs to wire `NUXT_PUBLIC_*` runtime environment variables.
+#
+# ------------------------------------------------------------------------------
+# One-Time GCP Workload Identity Federation (Keyless OIDC) Setup:
+# ------------------------------------------------------------------------------
+#   export PROJECT_ID="your-gcp-project-id"
+#   export PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+#   export GITHUB_REPO="your-github-org-or-user/polyglot-portfolio"
+#
+#   # 1. Create Artifact Registry Docker repository (us-central1 / portfolio)
+#   gcloud artifacts repositories create portfolio \
+#     --repository-format=docker \
+#     --location=us-central1 \
+#     --project="$PROJECT_ID"
+#
+#   # 2. Create deployer Service Account & grant required roles
+#   gcloud iam service-accounts create github-deployer \
+#     --display-name="GitHub Actions Cloud Run Deployer" \
+#     --project="$PROJECT_ID"
+#
+#   for ROLE in \
+#     roles/run.admin \
+#     roles/cloudbuild.builds.editor \
+#     roles/artifactregistry.writer \
+#     roles/storage.admin \
+#     roles/iam.serviceAccountUser \
+#     roles/serviceusage.serviceUsageConsumer; do
+#     gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+#       --member="serviceAccount:github-deployer@${PROJECT_ID}.iam.gserviceaccount.com" \
+#       --role="$ROLE"
+#   done
+#
+#   # 3. Create Workload Identity Pool & GitHub OIDC Provider
+#   gcloud iam workload-identity-pools create "github-pool" \
+#     --project="$PROJECT_ID" \
+#     --location="global" \
+#     --display-name="GitHub Actions Pool"
+#
+#   gcloud iam workload-identity-pools providers create-oidc "github-provider" \
+#     --project="$PROJECT_ID" \
+#     --location="global" \
+#     --workload-identity-pool="github-pool" \
+#     --display-name="GitHub OIDC Provider" \
+#     --attribute-mapping="google.subject=assertion.sub,attribute.actor=assertion.actor,attribute.repository=assertion.repository" \
+#     --attribute-condition="assertion.repository == '${GITHUB_REPO}'" \
+#     --issuer-uri="https://token.actions.githubusercontent.com"
+#
+#   gcloud iam service-accounts add-iam-policy-binding \
+#     "github-deployer@${PROJECT_ID}.iam.gserviceaccount.com" \
+#     --project="$PROJECT_ID" \
+#     --role="roles/iam.workloadIdentityUser" \
+#     --member="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.repository/${GITHUB_REPO}"
+#
+# ------------------------------------------------------------------------------
+# Required GitHub Repository Secrets:
+#   - GCP_WORKLOAD_IDENTITY_PROVIDER : projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+#   - GCP_SERVICE_ACCOUNT            : github-deployer@<PROJECT_ID>.iam.gserviceaccount.com
+#
+# Optional GitHub Repository Variables:
+#   - GCP_PROJECT_ID                 : <PROJECT_ID> (auto-derived from GCP_SERVICE_ACCOUNT if omitted)
+#   - GCP_REGION                     : Cloud Run & Artifact Registry region (default: us-central1)
+#   - GAR_REPOSITORY                 : Artifact Registry repository name (default: portfolio)
+# ==============================================================================
+
+name: Deploy to Google Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Target service to build & deploy ("auto" uses git path diff, "all" deploys every service)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - all
+          - design-system
+          - ml-pipeline
+          - task-queue
+          - wasm-lab
+          - code2audio
+          - hello-world
+          - host-app
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEFAULT_GCP_REGION: us-central1
+  DEFAULT_GAR_REPO: portfolio
+
+jobs:
+  # ============================================================================
+  # 1. Path-Filtered Change Detection
+  # ============================================================================
+  detect-changes:
+    name: Detect Modified Services
+    runs-on: ubuntu-latest
+    outputs:
+      design_system: ${{ steps.resolve.outputs.design_system }}
+      ml_pipeline: ${{ steps.resolve.outputs.ml_pipeline }}
+      task_queue: ${{ steps.resolve.outputs.task_queue }}
+      wasm_lab: ${{ steps.resolve.outputs.wasm_lab }}
+      code2audio: ${{ steps.resolve.outputs.code2audio }}
+      hello_world: ${{ steps.resolve.outputs.hello_world }}
+      host_app: ${{ steps.resolve.outputs.host_app }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Run path filters on push
+        if: github.event_name == 'push'
+        uses: dorny/paths-filter@v3
+        id: filter_push
+        with:
+          filters: |
+            design_system:
+              - 'projects/design-system/**'
+            ml_pipeline:
+              - 'projects/ml-pipeline/**'
+            task_queue:
+              - 'projects/task-queue/**'
+            wasm_lab:
+              - 'projects/wasm-lab/**'
+            code2audio:
+              - 'projects/code2audio/**'
+            hello_world:
+              - 'projects/hello-world/**'
+            host_app:
+              - 'host-app/**'
+              - 'scripts/generate-projects.js'
+              - 'projects/*/project.json'
+
+      - name: Run path filters against HEAD~1 on manual auto dispatch
+        if: github.event_name == 'workflow_dispatch' && (inputs.service == 'auto' || inputs.service == '')
+        uses: dorny/paths-filter@v3
+        id: filter_manual
+        with:
+          base: HEAD~1
+          filters: |
+            design_system:
+              - 'projects/design-system/**'
+            ml_pipeline:
+              - 'projects/ml-pipeline/**'
+            task_queue:
+              - 'projects/task-queue/**'
+            wasm_lab:
+              - 'projects/wasm-lab/**'
+            code2audio:
+              - 'projects/code2audio/**'
+            hello_world:
+              - 'projects/hello-world/**'
+            host_app:
+              - 'host-app/**'
+              - 'scripts/generate-projects.js'
+              - 'projects/*/project.json'
+
+      - name: Resolve deployment matrix
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_SERVICE: ${{ inputs.service }}
+          PUSH_DS: ${{ steps.filter_push.outputs.design_system }}
+          PUSH_ML: ${{ steps.filter_push.outputs.ml_pipeline }}
+          PUSH_TQ: ${{ steps.filter_push.outputs.task_queue }}
+          PUSH_WASM: ${{ steps.filter_push.outputs.wasm_lab }}
+          PUSH_C2A: ${{ steps.filter_push.outputs.code2audio }}
+          PUSH_HW: ${{ steps.filter_push.outputs.hello_world }}
+          PUSH_HOST: ${{ steps.filter_push.outputs.host_app }}
+          MANUAL_DS: ${{ steps.filter_manual.outputs.design_system }}
+          MANUAL_ML: ${{ steps.filter_manual.outputs.ml_pipeline }}
+          MANUAL_TQ: ${{ steps.filter_manual.outputs.task_queue }}
+          MANUAL_WASM: ${{ steps.filter_manual.outputs.wasm_lab }}
+          MANUAL_C2A: ${{ steps.filter_manual.outputs.code2audio }}
+          MANUAL_HW: ${{ steps.filter_manual.outputs.hello_world }}
+          MANUAL_HOST: ${{ steps.filter_manual.outputs.host_app }}
+        run: |
+          set -euo pipefail
+
+          ds="false"
+          ml="false"
+          tq="false"
+          wasm="false"
+          c2a="false"
+          hw="false"
+          host="false"
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            case "${SELECTED_SERVICE:-auto}" in
+              all)
+                ds="true"; ml="true"; tq="true"; wasm="true"; c2a="true"; hw="true"; host="true"
+                ;;
+              design-system)
+                ds="true"
+                ;;
+              ml-pipeline)
+                ml="true"
+                ;;
+              task-queue)
+                tq="true"
+                ;;
+              wasm-lab)
+                wasm="true"
+                ;;
+              code2audio)
+                c2a="true"
+                ;;
+              hello-world)
+                hw="true"
+                ;;
+              host-app)
+                host="true"
+                ;;
+              auto|*)
+                ds="${MANUAL_DS:-false}"
+                ml="${MANUAL_ML:-false}"
+                tq="${MANUAL_TQ:-false}"
+                wasm="${MANUAL_WASM:-false}"
+                c2a="${MANUAL_C2A:-false}"
+                hw="${MANUAL_HW:-false}"
+                host="${MANUAL_HOST:-false}"
+                ;;
+            esac
+          else
+            ds="${PUSH_DS:-false}"
+            ml="${PUSH_ML:-false}"
+            tq="${PUSH_TQ:-false}"
+            wasm="${PUSH_WASM:-false}"
+            c2a="${PUSH_C2A:-false}"
+            hw="${PUSH_HW:-false}"
+            host="${PUSH_HOST:-false}"
+          fi
+
+          {
+            echo "design_system=${ds}"
+            echo "ml_pipeline=${ml}"
+            echo "task_queue=${tq}"
+            echo "wasm_lab=${wasm}"
+            echo "code2audio=${c2a}"
+            echo "hello_world=${hw}"
+            echo "host_app=${host}"
+          } >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "### Path-Filtered Deployment Plan"
+            echo "| Service | Deploy Triggered |"
+            echo "| :--- | :--- |"
+            echo "| \`design-system\` | \`${ds}\` |"
+            echo "| \`ml-pipeline\` | \`${ml}\` |"
+            echo "| \`task-queue\` | \`${tq}\` |"
+            echo "| \`wasm-lab\` | \`${wasm}\` |"
+            echo "| \`code2audio\` | \`${c2a}\` |"
+            echo "| \`hello-world\` | \`${hw}\` |"
+            echo "| \`host-app\` | \`${host}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2a. Deploy Design System Micro-Frontend (Vue 3 Custom Elements + Nginx)
+  # ============================================================================
+  deploy-design-system:
+    name: Deploy design-system
+    needs: detect-changes
+    if: needs.detect-changes.outputs.design_system == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build & deploy design-system to Cloud Run
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/design-system"
+
+          gcloud builds submit projects/design-system \
+            --tag "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${IMAGE_BASE}:${GITHUB_SHA}" \
+            "${IMAGE_BASE}:latest" \
+            --quiet
+
+          gcloud run deploy design-system \
+            --image "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --project "${PROJECT_ID}"
+
+          SERVICE_URL="$(gcloud run services describe design-system \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **design-system** -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2b. Deploy ML Pipeline API (Python / FastAPI / NumPy / Scikit-Learn)
+  # ============================================================================
+  deploy-ml-pipeline:
+    name: Deploy ml-pipeline
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ml_pipeline == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build & deploy ml-pipeline to Cloud Run
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/ml-pipeline"
+
+          gcloud builds submit projects/ml-pipeline \
+            --tag "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${IMAGE_BASE}:${GITHUB_SHA}" \
+            "${IMAGE_BASE}:latest" \
+            --quiet
+
+          gcloud run deploy ml-pipeline \
+            --image "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --memory 512Mi \
+            --project "${PROJECT_ID}"
+
+          SERVICE_URL="$(gcloud run services describe ml-pipeline \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **ml-pipeline** -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2c. Deploy Distributed Task Queue (Multi-Container: Node API + Go + Redis)
+  # ============================================================================
+  deploy-task-queue:
+    name: Deploy task-queue
+    needs: detect-changes
+    if: needs.detect-changes.outputs.task_queue == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build api & worker images and update multi-container Cloud Run service
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}"
+          API_IMAGE="${REGISTRY}/task-queue-api:${GITHUB_SHA}"
+          WORKER_IMAGE="${REGISTRY}/task-queue-worker:${GITHUB_SHA}"
+
+          # 1. Build & push Node/Express producer API container
+          gcloud builds submit projects/task-queue/api \
+            --tag "${API_IMAGE}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${API_IMAGE}" \
+            "${REGISTRY}/task-queue-api:latest" \
+            --quiet
+
+          # 2. Build & push Go BRPOP worker sidecar container
+          gcloud builds submit projects/task-queue/worker \
+            --tag "${WORKER_IMAGE}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${WORKER_IMAGE}" \
+            "${REGISTRY}/task-queue-worker:latest" \
+            --quiet
+
+          # 3. Render projects/task-queue/cloudrun-service.yaml with immutable SHA tags
+          RENDERED_SPEC="${RUNNER_TEMP}/task-queue-cloudrun.yaml"
+          export PROJECT_ID API_IMAGE WORKER_IMAGE RENDERED_SPEC
+
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          spec_path = pathlib.Path("projects/task-queue/cloudrun-service.yaml")
+          if not spec_path.exists():
+              raise SystemExit("Missing projects/task-queue/cloudrun-service.yaml")
+
+          text = spec_path.read_text(encoding="utf-8")
+          project_id = os.environ["PROJECT_ID"]
+          api_image = os.environ["API_IMAGE"]
+          worker_image = os.environ["WORKER_IMAGE"]
+
+          text = (
+              text.replace("${PROJECT_ID}", project_id)
+                  .replace("$PROJECT_ID", project_id)
+                  .replace("PROJECT_ID", project_id)
+          )
+
+          text = re.sub(
+              r"(?:[a-z0-9-]+-docker\.pkg\.dev/[^/\s\"']+/[^/\s\"']+/)?task-queue-api(?::[^\s\"']+)?",
+              api_image,
+              text,
+          )
+          text = re.sub(
+              r"(?:[a-z0-9-]+-docker\.pkg\.dev/[^/\s\"']+/[^/\s\"']+/)?task-queue-worker(?::[^\s\"']+)?",
+              worker_image,
+              text,
+          )
+
+          out_path = pathlib.Path(os.environ["RENDERED_SPEC"])
+          out_path.write_text(text, encoding="utf-8")
+          print("Rendered multi-container Cloud Run spec ->", out_path)
+          PY
+
+          # 4. Apply multi-container service definition & ensure public HTTP ingress
+          gcloud run services replace "${RENDERED_SPEC}" \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}"
+
+          gcloud run services add-iam-policy-binding task-queue \
+            --region "${REGION}" \
+            --member "allUsers" \
+            --role "roles/run.invoker" \
+            --project "${PROJECT_ID}" \
+            --quiet
+
+          SERVICE_URL="$(gcloud run services describe task-queue \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **task-queue** (Node API + Go Worker + Redis) -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2d. Deploy Rust/Wasm Physics Lab (wasm32-unknown-unknown + Nginx)
+  # ============================================================================
+  deploy-wasm-lab:
+    name: Deploy wasm-lab
+    needs: detect-changes
+    if: needs.detect-changes.outputs.wasm_lab == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build & deploy wasm-lab to Cloud Run
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/wasm-lab"
+
+          gcloud builds submit projects/wasm-lab \
+            --tag "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${IMAGE_BASE}:${GITHUB_SHA}" \
+            "${IMAGE_BASE}:latest" \
+            --quiet
+
+          gcloud run deploy wasm-lab \
+            --image "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --project "${PROJECT_ID}"
+
+          SERVICE_URL="$(gcloud run services describe wasm-lab \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **wasm-lab** -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2e. Deploy Code2Audio (CPU Control Plane API + NVIDIA L4 Cloud Run GPU Job)
+  # ============================================================================
+  deploy-code2audio:
+    name: Deploy code2audio (API + L4 GPU Job)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code2audio == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build & deploy code2audio-api Service and code2audio-worker GPU Job
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          C2A_BUCKET_VAR: ${{ vars.CODE2AUDIO_BUCKET }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          BUCKET="${C2A_BUCKET_VAR:-${PROJECT_ID}-code2audio-jobs}"
+          REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}"
+          API_IMAGE="${REGISTRY}/code2audio-api:${GITHUB_SHA}"
+          WORKER_IMAGE="${REGISTRY}/code2audio-worker:${GITHUB_SHA}"
+          API_SA="code2audio-api-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+          WORKER_SA="code2audio-worker-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+
+          # 1. Build & push lightweight CPU Control Plane API container
+          gcloud builds submit projects/code2audio \
+            --config projects/code2audio/cloudbuild.api.yaml \
+            --substitutions "_IMAGE=${API_IMAGE}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${API_IMAGE}" \
+            "${REGISTRY}/code2audio-api:latest" \
+            --quiet
+
+          # 2. Deploy code2audio-api Cloud Run Service (CPU-only, scales to zero)
+          API_DEPLOY_ARGS=(
+            run deploy code2audio-api
+            --image "${API_IMAGE}"
+            --region "${REGION}"
+            --platform managed
+            --allow-unauthenticated
+            --port 8080
+            --memory 512Mi
+            --project "${PROJECT_ID}"
+            --set-env-vars "GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION},CLOUD_RUN_WORKER_JOB=code2audio-worker,CODE2AUDIO_BUCKET=${BUCKET},CODE2AUDIO_DISPATCHER=cloudrun,GCS_SIGNING_SERVICE_ACCOUNT=${API_SA}"
+          )
+
+          if gcloud iam service-accounts describe "${API_SA}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+            API_DEPLOY_ARGS+=(--service-account "${API_SA}")
+          else
+            echo "::warning::Service account ${API_SA} not found yet; see projects/code2audio/README.md for one-time GCP setup."
+          fi
+
+          if gcloud secrets describe code2audio-studio-passphrase --project "${PROJECT_ID}" >/dev/null 2>&1; then
+            API_DEPLOY_ARGS+=(--set-secrets "STUDIO_PASSPHRASE=code2audio-studio-passphrase:latest")
+          else
+            echo "::warning::Secret 'code2audio-studio-passphrase' not found; Studio unlock will stay locked until created."
+          fi
+
+          gcloud "${API_DEPLOY_ARGS[@]}"
+
+          SERVICE_URL="$(gcloud run services describe code2audio-api \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          # 3. Build & push NVIDIA L4 Cloud Run GPU Job worker image
+          gcloud builds submit projects/code2audio \
+            --config projects/code2audio/cloudbuild.worker.yaml \
+            --substitutions "_IMAGE=${WORKER_IMAGE}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${WORKER_IMAGE}" \
+            "${REGISTRY}/code2audio-worker:latest" \
+            --quiet
+
+          # 4. Create or update the scale-to-zero NVIDIA L4 Cloud Run GPU Job
+          JOB_DEPLOY_ARGS=(
+            run jobs deploy code2audio-worker
+            --image "${WORKER_IMAGE}"
+            --region "${REGION}"
+            --gpu 1
+            --gpu-type nvidia-l4
+            --no-gpu-zonal-redundancy
+            --cpu 4
+            --memory 16Gi
+            --task-timeout 4h
+            --max-retries 2
+            --project "${PROJECT_ID}"
+            --set-env-vars "CODE2AUDIO_BUCKET=${BUCKET},GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION}"
+          )
+
+          if gcloud iam service-accounts describe "${WORKER_SA}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+            JOB_DEPLOY_ARGS+=(--service-account "${WORKER_SA}")
+          fi
+
+          if gcloud secrets describe code2audio-gemini-api-key --project "${PROJECT_ID}" >/dev/null 2>&1; then
+            JOB_DEPLOY_ARGS+=(--set-secrets "GEMINI_API_KEY=code2audio-gemini-api-key:latest")
+          else
+            echo "::warning::Secret 'code2audio-gemini-api-key' not found; create it in Secret Manager before running GPU jobs."
+          fi
+
+          gcloud "${JOB_DEPLOY_ARGS[@]}"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **code2audio-api** -> ${SERVICE_URL} + **code2audio-worker** (NVIDIA L4 GPU Job)" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2f. Deploy Hello World Orbital Service (Sculta Rust B-Rep CAD + Three.js MFE)
+  # ============================================================================
+  deploy-hello-world:
+    name: Deploy hello-world
+    needs: detect-changes
+    if: needs.detect-changes.outputs.hello_world == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build & deploy hello-world to Cloud Run
+        id: deploy
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/hello-world"
+
+          gcloud builds submit projects/hello-world \
+            --tag "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --project "${PROJECT_ID}"
+
+          gcloud artifacts docker tags add \
+            "${IMAGE_BASE}:${GITHUB_SHA}" \
+            "${IMAGE_BASE}:latest" \
+            --quiet
+
+          gcloud run deploy hello-world \
+            --image "${IMAGE_BASE}:${GITHUB_SHA}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --project "${PROJECT_ID}"
+
+          SERVICE_URL="$(gcloud run services describe hello-world \
+            --region "${REGION}" \
+            --project "${PROJECT_ID}" \
+            --format='value(status.url)')"
+
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **hello-world** -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 3. Deploy Host App Shell (Nuxt 4 Orchestrator)
+  #    Waits for any active backend deployments, builds host-app/cloudbuild.yaml,
+  #    and queries live Cloud Run URLs to wire NUXT_PUBLIC_* automatically.
+  # ============================================================================
+  deploy-host-app:
+    name: Deploy host-app (Orchestrator)
+    needs:
+      - detect-changes
+      - deploy-design-system
+      - deploy-ml-pipeline
+      - deploy-task-queue
+      - deploy-wasm-lab
+      - deploy-code2audio
+      - deploy-hello-world
+    if: |
+      always() &&
+      needs.detect-changes.outputs.host_app == 'true' &&
+      needs.detect-changes.result == 'success' &&
+      (needs.deploy-design-system.result == 'success' || needs.deploy-design-system.result == 'skipped') &&
+      (needs.deploy-ml-pipeline.result == 'success' || needs.deploy-ml-pipeline.result == 'skipped') &&
+      (needs.deploy-task-queue.result == 'success' || needs.deploy-task-queue.result == 'skipped') &&
+      (needs.deploy-wasm-lab.result == 'success' || needs.deploy-wasm-lab.result == 'skipped') &&
+      (needs.deploy-code2audio.result == 'success' || needs.deploy-code2audio.result == 'skipped') &&
+      (needs.deploy-hello-world.result == 'success' || needs.deploy-hello-world.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build host-app & wire live Cloud Run microservice URLs
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          # 1. Build from monorepo root using host-app/cloudbuild.yaml
+          #    (so scripts/generate-projects.js scans projects/*/project.json)
+          gcloud builds submit . \
+            --config host-app/cloudbuild.yaml \
+            --project "${PROJECT_ID}"
+
+          # Tag immutable commit SHA alongside :latest produced by cloudbuild.yaml
+          CLOUDBUILD_IMAGE="us-central1-docker.pkg.dev/${PROJECT_ID}/portfolio/host-app"
+          gcloud artifacts docker tags add \
+            "${CLOUDBUILD_IMAGE}:latest" \
+            "${CLOUDBUILD_IMAGE}:${GITHUB_SHA}" \
+            --quiet
+
+          # 2. Query live Cloud Run URLs for all 4 independent microservices
+          describe_url() {
+            local service_name="$1"
+            gcloud run services describe "${service_name}" \
+              --region "${REGION}" \
+              --project "${PROJECT_ID}" \
+              --format='value(status.url)' 2>/dev/null || true
+          }
+
+          DS_ORIGIN="$(describe_url design-system)"
+          ML_URL="$(describe_url ml-pipeline)"
+          TQ_URL="$(describe_url task-queue)"
+          WASM_URL="$(describe_url wasm-lab)"
+          C2A_URL="$(describe_url code2audio-api)"
+          HW_URL="$(describe_url hello-world)"
+
+          ENV_PAIRS=()
+          if [ -n "${DS_ORIGIN}" ]; then
+            DS_BUNDLE_URL="${DS_ORIGIN%/}/design-system.js"
+            ENV_PAIRS+=("NUXT_PUBLIC_DESIGN_SYSTEM_URL=${DS_BUNDLE_URL}")
+          else
+            echo "::warning::Cloud Run service 'design-system' not found in ${REGION}; keeping existing NUXT_PUBLIC_DESIGN_SYSTEM_URL."
+          fi
+
+          if [ -n "${ML_URL}" ]; then
+            ENV_PAIRS+=("NUXT_PUBLIC_ML_API_URL=${ML_URL%/}")
+          else
+            echo "::warning::Cloud Run service 'ml-pipeline' not found in ${REGION}; keeping existing NUXT_PUBLIC_ML_API_URL."
+          fi
+
+          if [ -n "${TQ_URL}" ]; then
+            ENV_PAIRS+=("NUXT_PUBLIC_TASK_QUEUE_API_URL=${TQ_URL%/}")
+          else
+            echo "::warning::Cloud Run service 'task-queue' not found in ${REGION}; keeping existing NUXT_PUBLIC_TASK_QUEUE_API_URL."
+          fi
+
+          if [ -n "${WASM_URL}" ]; then
+            ENV_PAIRS+=("NUXT_PUBLIC_WASM_LAB_URL=${WASM_URL%/}")
+          else
+            echo "::warning::Cloud Run service 'wasm-lab' not found in ${REGION}; keeping existing NUXT_PUBLIC_WASM_LAB_URL."
+          fi
+
+          if [ -n "${C2A_URL}" ]; then
+            ENV_PAIRS+=("NUXT_PUBLIC_CODE2AUDIO_API_URL=${C2A_URL%/}")
+          else
+            echo "::warning::Cloud Run service 'code2audio-api' not found in ${REGION}; keeping existing NUXT_PUBLIC_CODE2AUDIO_API_URL."
+          fi
+
+          if [ -n "${HW_URL}" ]; then
+            ENV_PAIRS+=("NUXT_PUBLIC_HELLO_WORLD_URL=${HW_URL%/}")
+          else
+            echo "::warning::Cloud Run service 'hello-world' not found in ${REGION}; keeping existing NUXT_PUBLIC_HELLO_WORLD_URL."
+          fi
+
+          DEPLOY_ARGS=(
+            run deploy host-app
+            --image "${CLOUDBUILD_IMAGE}:${GITHUB_SHA}"
+            --region "${REGION}"
+            --platform managed
+            --allow-unauthenticated
+            --port 8080
+            --project "${PROJECT_ID}"
+          )
+
+          if [ "${#ENV_PAIRS[@]}" -gt 0 ]; then
+            JOINED_ENV="$(IFS=,; echo "${ENV_PAIRS[*]}")"
+            DEPLOY_ARGS+=(--update-env-vars "${JOINED_ENV}")
+          fi
+
+          gcloud "${DEPLOY_ARGS[@]}"
+
+          HOST_URL="$(describe_url host-app)"
+
+          {
+            echo "### Orchestrator Deployment Complete"
+            echo "- **Host App URL:** ${HOST_URL}"
+            echo "- **Wired Runtime Endpoints:**"
+            echo "  - \`NUXT_PUBLIC_DESIGN_SYSTEM_URL\`: \`${DS_ORIGIN:+${DS_ORIGIN%/}/design-system.js}\`"
+            echo "  - \`NUXT_PUBLIC_ML_API_URL\`: \`${ML_URL}\`"
+            echo "  - \`NUXT_PUBLIC_TASK_QUEUE_API_URL\`: \`${TQ_URL}\`"
+            echo "  - \`NUXT_PUBLIC_WASM_LAB_URL\`: \`${WASM_URL}\`"
+            echo "  - \`NUXT_PUBLIC_CODE2AUDIO_API_URL\`: \`${C2A_URL}\`"
+            echo "  - \`NUXT_PUBLIC_HELLO_WORLD_URL\`: \`${HW_URL}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

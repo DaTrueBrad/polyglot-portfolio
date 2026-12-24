@@ -44,9 +44,9 @@ const emit = defineEmits(['click', 'remove']);
   gap: 0.5rem;
   padding: 0.25rem 0.75rem;
   border-radius: 9999px;
-  background: var(--social-bg, rgba(244, 243, 236, 0.5));
-  border: 1px solid var(--border, #e5e4e7);
-  color: var(--text, #6b6375);
+  background: var(--bg-tertiary, #1a212d);
+  border: 1px solid var(--border-color, #232c3b);
+  color: var(--text-muted, #8b98ab);
   font-size: 0.875rem;
   font-weight: 500;
   transition: all 0.2s;
@@ -58,14 +58,14 @@ const emit = defineEmits(['click', 'remove']);
 }
 
 .base-chip.clickable:hover {
-  border-color: var(--accent, #aa3bff);
-  color: var(--text-h, #08060d);
+  border-color: var(--brand-primary, #56ccf2);
+  color: var(--text-main, #eef2f7);
 }
 
 .base-chip.active {
-  background: var(--accent-bg, rgba(170, 59, 255, 0.1));
-  border-color: var(--accent, #aa3bff);
-  color: var(--accent, #aa3bff);
+  background: var(--brand-primary-soft, rgba(86, 204, 242, 0.12));
+  border-color: var(--brand-primary, #56ccf2);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .remove-button {
@@ -84,7 +84,7 @@ const emit = defineEmits(['click', 'remove']);
 }
 
 .remove-button:hover {
-  background-color: rgba(0, 0, 0, 0.1);
+  background-color: rgba(255, 255, 255, 0.12);
 }
 
 .remove-button svg {

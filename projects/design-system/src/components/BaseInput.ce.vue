@@ -60,13 +60,13 @@ const onInput = (event: Event) => {
 .label {
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-h, #08060d);
+  color: var(--text-main, #eef2f7);
 }
 
 .input {
-  background: var(--bg, #fff);
-  border: 2px solid var(--border, #e5e4e7);
-  color: var(--text-h, #08060d);
+  background: var(--bg-primary, #090b0f);
+  border: 2px solid var(--border-color, #232c3b);
+  color: var(--text-main, #eef2f7);
   padding: 0.75rem;
   border-radius: 8px;
   outline: none;
@@ -76,27 +76,27 @@ const onInput = (event: Event) => {
 }
 
 .input:focus {
-  border-color: var(--accent, #aa3bff);
-  box-shadow: 0 0 0 3px var(--accent-bg, rgba(170, 59, 255, 0.1));
+  border-color: var(--brand-primary, #56ccf2);
+  box-shadow: 0 0 0 3px var(--brand-primary-soft, rgba(86, 204, 242, 0.12));
 }
 
 .input.has-error {
-  border-color: #ef4444;
+  border-color: var(--status-error, #f87171);
 }
 
 .input.has-error:focus {
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.1);
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.15);
 }
 
 .error-text {
   font-size: 0.75rem;
-  color: #ef4444;
+  color: var(--status-error, #f87171);
   margin: 0;
 }
 
 .hint-text {
   font-size: 0.75rem;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   margin: 0;
 }
 </style>

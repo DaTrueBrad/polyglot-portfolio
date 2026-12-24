@@ -43,18 +43,19 @@ const emit = defineEmits(['close']);
   gap: 1rem;
   padding: 1rem 1.25rem;
   border-radius: 8px;
-  background: var(--bg, #fff);
-  box-shadow: var(--shadow);
-  color: var(--text-h, #08060d);
+  background: var(--bg-elevated, #151a23);
+  border: 1px solid var(--border-color, #232c3b);
+  box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.45));
+  color: var(--text-main, #eef2f7);
   min-width: 300px;
   max-width: 450px;
   z-index: 10000;
-  border-left: 4px solid var(--accent, #aa3bff);
+  border-left: 4px solid var(--status-info, #56ccf2);
 }
 
-.success { border-left-color: #10b981; }
-.error { border-left-color: #ef4444; }
-.info { border-left-color: var(--accent, #aa3bff); }
+.success { border-left-color: var(--status-success, #34d399); }
+.error { border-left-color: var(--status-error, #f87171); }
+.info { border-left-color: var(--status-info, #56ccf2); }
 
 .toast-content {
   flex-grow: 1;
@@ -67,7 +68,7 @@ const emit = defineEmits(['close']);
   border: none;
   padding: 4px;
   cursor: pointer;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   display: flex;
 }
 

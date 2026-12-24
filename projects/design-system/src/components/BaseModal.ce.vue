@@ -119,7 +119,7 @@ watch(() => props.show, (isVisible) => {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(9, 11, 15, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -129,11 +129,12 @@ watch(() => props.show, (isVisible) => {
 }
 
 .modal-container {
-  background: var(--bg, #fff);
+  background: var(--bg-secondary, #11151c);
+  border: 1px solid var(--border-color, #232c3b);
   width: 100%;
   max-width: 500px;
   border-radius: 12px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow, 0 20px 50px rgba(0, 0, 0, 0.5));
   display: flex;
   flex-direction: column;
   max-height: 90vh;
@@ -141,7 +142,7 @@ watch(() => props.show, (isVisible) => {
 
 .modal-header {
   padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--border, #e5e4e7);
+  border-bottom: 1px solid var(--border-color, #232c3b);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -150,7 +151,7 @@ watch(() => props.show, (isVisible) => {
 .modal-title {
   margin: 0;
   font-size: 1.25rem;
-  color: var(--text-h, #08060d);
+  color: var(--text-main, #eef2f7);
 }
 
 .close-button {
@@ -158,14 +159,14 @@ watch(() => props.show, (isVisible) => {
   border: none;
   padding: 0.5rem;
   cursor: pointer;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   border-radius: 8px;
   transition: all 0.2s;
 }
 
 .close-button:hover {
-  background: var(--accent-bg, rgba(170, 59, 255, 0.1));
-  color: var(--accent, #aa3bff);
+  background: var(--brand-primary-soft, rgba(86, 204, 242, 0.12));
+  color: var(--brand-primary, #56ccf2);
 }
 
 .close-button svg {
@@ -176,12 +177,12 @@ watch(() => props.show, (isVisible) => {
 .modal-body {
   padding: 1.5rem;
   overflow-y: auto;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
 }
 
 .modal-footer {
   padding: 1rem 1.5rem;
-  border-top: 1px solid var(--border, #e5e4e7);
+  border-top: 1px solid var(--border-color, #232c3b);
   display: flex;
   justify-content: flex-end;
   gap: 1rem;

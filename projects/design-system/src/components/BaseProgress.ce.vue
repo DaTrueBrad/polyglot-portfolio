@@ -43,20 +43,20 @@ defineProps<{
   margin-bottom: 0.5rem;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-h, #08060d);
+  color: var(--text-main, #eef2f7);
 }
 
 .progress-track {
   width: 100%;
   height: 8px;
-  background: var(--social-bg, rgba(244, 243, 236, 0.5));
+  background: var(--bg-tertiary, #1a212d);
   border-radius: 9999px;
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: var(--accent, #aa3bff);
+  background: var(--brand-primary, #56ccf2);
   border-radius: 9999px;
   transition: width 0.3s ease;
 }

@@ -60,7 +60,7 @@ const panelId = `accordion-panel-${id}`;
 
 <style>
 .base-accordion {
-  border-bottom: 1px solid var(--border, #e5e4e7);
+  border-bottom: 1px solid var(--border-color, #232c3b);
   width: 100%;
 }
 
@@ -74,7 +74,7 @@ const panelId = `accordion-panel-${id}`;
   border: none;
   cursor: pointer;
   text-align: left;
-  color: var(--text-h, #08060d);
+  color: var(--text-main, #eef2f7);
   font-family: inherit;
   font-size: 1.125rem;
   font-weight: 500;
@@ -82,11 +82,11 @@ const panelId = `accordion-panel-${id}`;
 }
 
 .accordion-trigger:hover {
-  color: var(--accent, #aa3bff);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .accordion-trigger:focus-visible {
-  outline: 2px solid var(--accent, #aa3bff);
+  outline: 2px solid var(--brand-primary, #56ccf2);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -95,12 +95,12 @@ const panelId = `accordion-panel-${id}`;
   width: 1.25rem;
   height: 1.25rem;
   transition: transform 0.3s ease;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
 }
 
 .is-open .chevron {
   transform: rotate(180deg);
-  color: var(--accent, #aa3bff);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .accordion-panel {
@@ -110,7 +110,7 @@ const panelId = `accordion-panel-${id}`;
 
 .panel-content {
   padding-bottom: 1.5rem;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   line-height: 1.6;
 }
 

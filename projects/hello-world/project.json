@@ -1,0 +1,7 @@
+{
+  "title": "Hello, World!",
+  "description": "A dead-simple introductory 'Hello, World!' program — backed by its own Cloud Run microservice, Sculta headless Rust B-Rep CAD fabrication, silent edge geodesy, and a Three.js orbital Earth.",
+  "category": "Cloud & 3D Systems",
+  "level": "Simple",
+  "tech": ["Three.js", "Sculta (Rust CAD)", "WebGL", "Node.js", "Docker"]
+}

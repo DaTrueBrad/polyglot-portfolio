@@ -10,6 +10,7 @@
 
 defineProps<{
   variant?: 'primary' | 'outline' | 'ghost';
+  size?: 'sm' | 'md';
   disabled?: boolean;
   type?: 'button' | 'submit' | 'reset';
 }>();
@@ -19,7 +20,7 @@ defineProps<{
   <button 
     :type="type || 'button'"
     :disabled="disabled"
-    :class="['base-button', variant || 'primary']"
+    :class="['base-button', variant || 'primary', size || 'md']"
   >
     <slot />
   </button>
@@ -31,10 +32,16 @@ defineProps<{
  * Because this is a Shadow DOM component, it will look for these 
  * variables in its inheritance chain (the host document).
  */
+:host {
+  display: inline-block;
+}
+
 .base-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
   padding: 0.75rem 1.5rem;
   font-size: 1rem;
   font-weight: 700;
@@ -47,6 +54,13 @@ defineProps<{
   user-select: none;
 }
 
+.base-button.sm {
+  padding: 0.42rem 0.85rem;
+  font-size: 0.82rem;
+  border-radius: 7px;
+  border-width: 1.5px;
+}
+
 .base-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -55,14 +69,14 @@ defineProps<{
 
 /* Primary Variant: The "Pro" look */
 .primary {
-  background-color: var(--brand-primary, #00dc82);
-  color: var(--text-inverse, #0f172a);
+  background-color: var(--brand-primary, #56ccf2);
+  color: var(--text-inverse, #090b0f);
 }
 
 .primary:hover:not(:disabled) {
-  background-color: var(--brand-secondary, #d946ef);
+  background-color: var(--brand-secondary, #f97316);
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(217, 70, 239, 0.3);
+  box-shadow: 0 4px 12px rgba(249, 115, 22, 0.28);
 }
 
 .primary:active:not(:disabled) {
@@ -72,24 +86,24 @@ defineProps<{
 /* Outline Variant: The "Playful" explorer */
 .outline {
   background-color: transparent;
-  border-color: var(--brand-primary, #00dc82);
-  color: var(--brand-primary, #00dc82);
+  border-color: var(--brand-primary, #56ccf2);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .outline:hover:not(:disabled) {
-  border-color: var(--brand-secondary, #d946ef);
-  color: var(--brand-secondary, #d946ef);
-  background-color: rgba(217, 70, 239, 0.05);
+  border-color: var(--brand-secondary, #f97316);
+  color: var(--brand-secondary, #f97316);
+  background-color: var(--brand-secondary-soft, rgba(249, 115, 22, 0.12));
 }
 
 /* Ghost Variant: Subtle navigation */
 .ghost {
   background-color: transparent;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted, #8b98ab);
 }
 
 .ghost:hover:not(:disabled) {
-  color: var(--brand-primary, #00dc82);
-  background-color: rgba(0, 220, 130, 0.1);
+  color: var(--brand-primary, #56ccf2);
+  background-color: var(--brand-primary-soft, rgba(86, 204, 242, 0.12));
 }
 </style>

@@ -1,12 +1,20 @@
-FROM golang:1.21-alpine
+FROM golang:1.22-alpine AS builder
 
 WORKDIR /app
 
 COPY go.mod ./
-# Since we can't run go mod download here easily, we rely on the build process
-RUN go mod download || true
+COPY main.go ./
 
-COPY . .
-RUN go build -o worker main.go
+RUN go mod tidy && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/worker main.go
+
+FROM alpine:3.20
+
+RUN apk --no-cache add ca-certificates
+
+WORKDIR /app
+COPY --from=builder /out/worker ./worker
+
+ENV CONCURRENCY=3
 
 CMD ["./worker"]

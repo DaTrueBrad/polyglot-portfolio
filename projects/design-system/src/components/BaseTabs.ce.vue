@@ -66,7 +66,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 .tab-list {
   display: flex;
   gap: 1rem;
-  border-bottom: 2px solid var(--border, #e5e4e7);
+  border-bottom: 2px solid var(--border-color, #232c3b);
   margin-bottom: 1.5rem;
 }
 
@@ -77,7 +77,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
   font-family: inherit;
   font-size: 1rem;
   font-weight: 500;
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   cursor: pointer;
   position: relative;
   transition: all 0.2s;
@@ -85,11 +85,11 @@ const handleKeyDown = (e: KeyboardEvent) => {
 }
 
 .tab-button:hover {
-  color: var(--accent, #aa3bff);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .tab-button.active {
-  color: var(--accent, #aa3bff);
+  color: var(--brand-primary, #56ccf2);
 }
 
 .tab-button.active::after {
@@ -99,16 +99,16 @@ const handleKeyDown = (e: KeyboardEvent) => {
   left: 0;
   right: 0;
   height: 2px;
-  background: var(--accent, #aa3bff);
+  background: var(--brand-primary, #56ccf2);
 }
 
 .tab-button:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent-bg, rgba(170, 59, 255, 0.1));
+  box-shadow: 0 0 0 2px var(--brand-primary-soft, rgba(86, 204, 242, 0.12));
   border-radius: 4px;
 }
 
 .tab-panel {
-  color: var(--text, #6b6375);
+  color: var(--text-muted, #8b98ab);
   line-height: 1.6;
 }
 

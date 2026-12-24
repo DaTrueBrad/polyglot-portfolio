@@ -3,6 +3,10 @@ import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 
 export default defineConfig({
+  define: {
+    // Standalone browser ES modules do not have a Node `process` global.
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
   plugins: [
     vue({
       template: {

@@ -1,0 +1,32 @@
+# NVIDIA L4 Cloud Run GPU Job worker for Code2Audio.
+# Runs Docling PDF parsing + Gemini API narration + Kokoro-82M neural TTS + FFmpeg .m4b packaging.
+# Scales immediately to zero upon job exit (billed per GPU-second via GCP credits).
+FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    PATH="/root/.local/bin:/app/.venv/bin:${PATH}"
+
+RUN apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends \
+      curl \
+      ca-certificates \
+      ffmpeg \
+      espeak-ng \
+      libsndfile1 \
+      git && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install uv for fast reproducible Python 3.11 + CUDA dependency resolution
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+WORKDIR /app
+
+COPY pyproject.toml config.yaml README.md ./
+COPY assets ./assets
+COPY src ./src
+
+RUN uv sync --python 3.11 --extra worker --no-dev
+
+ENTRYPOINT ["python", "-m", "code2audio.cloud.worker"]

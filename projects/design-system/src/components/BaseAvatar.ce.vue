@@ -45,12 +45,12 @@ const initials = computed(() => {
   justify-content: center;
   border-radius: 50%;
   overflow: hidden;
-  background: var(--social-bg, rgba(244, 243, 236, 0.5));
-  color: var(--accent, #aa3bff);
+  background: var(--bg-tertiary, #1a212d);
+  color: var(--brand-primary, #56ccf2);
   font-weight: 700;
   user-select: none;
   flex-shrink: 0;
-  border: 2px solid var(--border, #e5e4e7);
+  border: 2px solid var(--border-color, #232c3b);
 }
 
 .avatar-img {

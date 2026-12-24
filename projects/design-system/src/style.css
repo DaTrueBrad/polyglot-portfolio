@@ -1,15 +1,40 @@
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
+  /* Surfaces */
+  --bg-primary: #090b0f;
+  --bg-secondary: #11151c;
+  --bg-tertiary: #1a212d;
+  --bg-elevated: #151a23;
+  --card-bg: var(--bg-secondary);
+
+  /* Borders */
+  --border-color: #232c3b;
+  --border-subtle: #19202c;
+  --border-strong: #324056;
+
+  /* Text */
+  --text-main: #eef2f7;
+  --text-muted: #8b98ab;
+  --text-subtle: #5c687a;
+  --text-inverse: #090b0f;
+
+  /* Brand Accents */
+  --brand-primary: #56ccf2;
+  --brand-primary-hover: #7ad9f6;
+  --brand-primary-soft: rgba(86, 204, 242, 0.12);
+  --brand-primary-border: rgba(86, 204, 242, 0.35);
+  --brand-secondary: #f97316;
+  --brand-secondary-hover: #fb923c;
+  --brand-secondary-soft: rgba(249, 115, 22, 0.12);
+  --brand-secondary-border: rgba(249, 115, 22, 0.35);
+
+  /* Status Colors */
+  --status-info: #56ccf2;
+  --status-success: #34d399;
+  --status-warning: #fb923c;
+  --status-error: #f87171;
+
   --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+    rgba(0, 0, 0, 0.45) 0 10px 15px -3px, rgba(0, 0, 0, 0.3) 0 4px 6px -2px;
 
   --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
   --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
@@ -17,9 +42,9 @@
 
   font: 18px/145% var(--sans);
   letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
+  color-scheme: dark;
+  color: var(--text-muted);
+  background: var(--bg-primary);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -30,24 +55,8 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+#social .button-icon {
+  filter: invert(1) brightness(2);
 }
 
 body {
@@ -58,7 +67,7 @@ h1,
 h2 {
   font-family: var(--heading);
   font-weight: 500;
-  color: var(--text-h);
+  color: var(--text-main);
 }
 
 h1 {
@@ -88,31 +97,31 @@ code,
   font-family: var(--mono);
   display: inline-flex;
   border-radius: 4px;
-  color: var(--text-h);
+  color: var(--text-main);
 }
 
 code {
   font-size: 15px;
   line-height: 135%;
   padding: 4px 8px;
-  background: var(--code-bg);
+  background: var(--bg-tertiary);
 }
 
 .counter {
   font-size: 16px;
   padding: 5px 10px;
   border-radius: 5px;
-  color: var(--accent);
-  background: var(--accent-bg);
+  color: var(--brand-primary);
+  background: var(--brand-primary-soft);
   border: 2px solid transparent;
   transition: border-color 0.3s;
   margin-bottom: 24px;
 
   &:hover {
-    border-color: var(--accent-border);
+    border-color: var(--brand-primary-border);
   }
   &:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--brand-primary);
     outline-offset: 2px;
   }
 }
@@ -161,7 +170,7 @@ code {
   max-width: 100%;
   margin: 0 auto;
   text-align: center;
-  border-inline: 1px solid var(--border);
+  border-inline: 1px solid var(--border-color);
   min-height: 100svh;
   display: flex;
   flex-direction: column;
@@ -184,7 +193,7 @@ code {
 
 #next-steps {
   display: flex;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-color);
   text-align: left;
 
   & > div {
@@ -208,11 +217,11 @@ code {
 }
 
 #docs {
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-color);
 
   @media (max-width: 1024px) {
     border-right: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-color);
   }
 }
 
@@ -228,10 +237,10 @@ code {
   }
 
   a {
-    color: var(--text-h);
+    color: var(--text-main);
     font-size: 16px;
     border-radius: 6px;
-    background: var(--social-bg);
+    background: var(--bg-tertiary);
     display: flex;
     padding: 6px 12px;
     align-items: center;
@@ -267,7 +276,7 @@ code {
 
 #spacer {
   height: 88px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-color);
   @media (max-width: 1024px) {
     height: 48px;
   }
@@ -287,10 +296,10 @@ code {
 
   &::before {
     left: 0;
-    border-left-color: var(--border);
+    border-left-color: var(--border-color);
   }
   &::after {
     right: 0;
-    border-right-color: var(--border);
+    border-right-color: var(--border-color);
   }
 }

@@ -1,25 +1,50 @@
 :root {
-  /* Neutral Foundation - "The Professional Canvas" */
-  --bg-primary: #0f172a;   /* Deep Space Slate */
-  --bg-secondary: #1e293b; /* Surface Slate */
-  --bg-tertiary: #334155;  /* Border/Highlight Slate */
-  
-  /* Text Vocabulary */
-  --text-main: #f8fafc;    /* Crisp White */
-  --text-muted: #94a3b8;   /* Muted Slate */
-  --text-inverse: #0f172a; /* Dark text for light backgrounds */
+  /* Deep Obsidian Surfaces */
+  --bg-primary: #090b0f;
+  --bg-secondary: #11151c;
+  --bg-tertiary: #1a212d;
+  --bg-elevated: #151a23;
 
-  /* The Playful "Voice" - Neon Accents */
-  --brand-primary: #00dc82;  /* Nuxt Green (The "Pro" signal) */
-  --brand-secondary: #d946ef; /* Cyber Pink (The "Playful" signal) */
-  --brand-tertiary: #8b5cf6;  /* Electric Violet */
-  
-  /* Functional Semantic Tokens */
+  /* Borders */
+  --border-color: #232c3b;
+  --border-subtle: #19202c;
+  --border-strong: #324056;
+
+  /* Text Hierarchy */
+  --text-main: #eef2f7;
+  --text-muted: #8b98ab;
+  --text-subtle: #5c687a;
+  --text-inverse: #090b0f;
+
+  /* Light Blue & Orange Brand Accents */
+  --brand-primary: #56ccf2;
+  --brand-primary-hover: #7ad9f6;
+  --brand-primary-soft: rgba(86, 204, 242, 0.12);
+  --brand-primary-border: rgba(86, 204, 242, 0.35);
+
+  --brand-secondary: #f97316;
+  --brand-secondary-hover: #fb923c;
+  --brand-secondary-soft: rgba(249, 115, 22, 0.12);
+  --brand-secondary-border: rgba(249, 115, 22, 0.35);
+
+  --brand-tertiary: #38bdf8;
+
+  /* Semantic Status */
+  --status-success: #34d399;
+  --status-warning: #fb923c;
+  --status-error: #f87171;
+  --status-info: #56ccf2;
+
+  /* Functional Aliases */
   --link-color: var(--brand-primary);
   --link-hover: var(--brand-secondary);
-  --border-color: var(--bg-tertiary);
   --card-bg: var(--bg-secondary);
-  
+  --code-bg: #0c0f15;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
   /* Spacing System */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -27,24 +52,58 @@
   --space-4: 1.5rem;
   --space-6: 2.5rem;
   --space-8: 4rem;
+  --space-12: 6rem;
+
+  /* Layout Container */
+  --container-max: 1200px;
+  --container-padding: var(--space-4);
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
 
   /* Transitions */
-  --transition-fast: 0.2s ease;
-  --transition-smooth: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-fast: 0.18s ease;
+  --transition-smooth: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* Global Reset & Base Styles */
-html, body {
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+}
+
+html,
+body {
   margin: 0;
   padding: 0;
   background-color: var(--bg-primary);
   color: var(--text-main);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
+  font-size: 16px;
   line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-* {
-  box-sizing: border-box;
+::selection {
+  background-color: rgba(86, 204, 242, 0.25);
+  color: var(--text-main);
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 
 a {
@@ -57,7 +116,44 @@ a:hover {
   color: var(--link-hover);
 }
 
-h1, h2, h3, h4 {
+h1,
+h2,
+h3,
+h4 {
   color: var(--text-main);
-  line-height: 1.2;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  margin-top: 0;
+}
+
+p {
+  margin-top: 0;
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--font-mono);
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+.container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--container-padding);
+  padding-right: var(--container-padding);
+}
+
+@media (max-width: 640px) {
+  :root {
+    --container-padding: var(--space-3);
+  }
 }

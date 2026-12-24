@@ -1,23 +1,24 @@
 <template>
   <div class="about-page">
     <header class="about-header">
+      <span class="eyebrow">// PHILOSOPHY</span>
       <h1>The <span class="highlight">Philosophy.</span></h1>
-      <p class="subtitle">Coding was never about the code.</p>
+      <p class="subtitle">Languages are tools. The work is understanding the problem.</p>
     </header>
 
     <div class="content-grid">
       <section class="bio">
         <h2>Problem over Syntax</h2>
         <p>
-          I've always believed that code is just a medium. Coding was never really about the 
-          act of writing lines of text—it was always about <strong>solving problems</strong>. 
-          The syntax is secondary; the impact is what matters.
+          Code is a medium, not the point. Software engineering has never been about writing
+          syntax for its own sake—it is about <strong>solving concrete problems</strong>
+          clearly and reliably.
         </p>
         <p>
-          This portfolio is built on that exact premise. Each project here represents a 
-          different challenge solved through a different medium. Whether it's a Go microservice, 
-          a Python ML pipeline, or a Vue-driven design system, the goal remains the same: 
-          finding the most effective way to bridge the gap between a problem and its solution.
+          Each project in this workspace tackles a different constraint using the runtime that
+          fits it best: a Go worker pool, a Python inference service, or a framework-agnostic
+          component library built with Web Components. Building them from the ground up exposes
+          the trade-offs that frameworks usually hide.
         </p>
       </section>
 
@@ -25,19 +26,25 @@
         <h2>Core Principles</h2>
         <ul class="principles-list">
           <li>
-            <strong>Medium Agnostic:</strong> I don't tie my identity to a single language. 
-            I choose the ecosystem that best fits the problem at hand, treating every 
-            new language as another brush in the toolkit.
+            <strong>Medium Agnostic</strong>
+            <p>
+              No single language fits every job. Picking the right tool means understanding what
+              each ecosystem makes simple and where it pushes back.
+            </p>
           </li>
           <li>
-            <strong>Intentional Engineering:</strong> Every architectural decision and 
-            every line of code should serve the ultimate goal of solving the problem 
-            efficiently and maintainably.
+            <strong>Intentional Engineering</strong>
+            <p>
+              Every abstraction and dependency should earn its keep. Smaller, explicit systems
+              are easier to reason about, debug, and change later.
+            </p>
           </li>
           <li>
-            <strong>Continuous Translation:</strong> Technical expertise is the ability 
-            to translate complex human needs into reliable digital systems. I focus on 
-            the accuracy and elegance of that translation.
+            <strong>Continuous Translation</strong>
+            <p>
+              Most engineering work is translating messy real-world requirements into predictable
+              interfaces, data flows, and failure boundaries.
+            </p>
           </li>
         </ul>
       </section>
@@ -46,14 +53,17 @@
         <h2>The Mediums</h2>
         <div class="stack-grid">
           <div class="stack-category">
+            <span class="stack-index">01 / UI</span>
             <h3>Web Interfaces</h3>
             <p>Vue, Nuxt, TypeScript, Web Components (Custom Elements)</p>
           </div>
           <div class="stack-category">
-            <h3>Systems & Logic</h3>
-            <p>Node.js, Go, Python (FastAPI), SQL</p>
+            <span class="stack-index">02 / BACKEND</span>
+            <h3>Systems &amp; Logic</h3>
+            <p>Node.js, Go, Python (FastAPI), Redis, SQL</p>
           </div>
           <div class="stack-category">
+            <span class="stack-index">03 / INFRA</span>
             <h3>Orchestration</h3>
             <p>Docker, GCP, CI/CD Pipelines, GitHub Actions</p>
           </div>
@@ -65,37 +75,53 @@
 
 <style scoped>
 .about-page {
-  padding: var(--space-12) 0;
-  max-width: 800px;
-  margin: 0 auto;
+  width: 100%;
+}
+
+.eyebrow {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--brand-secondary);
+  margin-bottom: var(--space-3);
 }
 
 .about-header {
-  margin-bottom: var(--space-12);
-  text-align: center;
+  margin-bottom: var(--space-8);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .about-header h1 {
-  font-size: 4rem;
-  font-weight: 900;
-  margin-bottom: var(--space-2);
+  font-size: clamp(2.4rem, 5vw, 3.5rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  margin-bottom: var(--space-3);
+}
+
+.highlight {
+  color: var(--brand-primary);
 }
 
 .subtitle {
-  font-size: 1.5rem;
+  font-size: 1.2rem;
   color: var(--text-muted);
-  font-style: italic;
+  margin: 0;
+  max-width: 65ch;
 }
 
 .content-grid {
   display: flex;
   flex-direction: column;
-  gap: var(--space-12);
+  gap: var(--space-8);
 }
 
 section h2 {
-  font-size: 2rem;
-  margin-bottom: var(--space-6);
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-bottom: var(--space-4);
   color: var(--brand-primary);
   display: flex;
   align-items: center;
@@ -106,62 +132,106 @@ section h2::after {
   content: '';
   flex-grow: 1;
   height: 1px;
-  background: var(--border-color);
+  background: var(--border-subtle);
 }
 
 .bio p {
-  font-size: 1.25rem;
-  line-height: 1.8;
-  margin-bottom: var(--space-6);
+  font-size: 1.05rem;
+  line-height: 1.75;
+  margin-bottom: var(--space-4);
+  color: var(--text-muted);
+  max-width: 72ch;
+}
+
+.bio p:last-child {
+  margin-bottom: 0;
+}
+
+.bio strong {
   color: var(--text-main);
+  font-weight: 600;
 }
 
 .principles-list {
   list-style: none;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-4);
 }
 
 .principles-list li {
-  font-size: 1.125rem;
-  line-height: 1.6;
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border-color);
+  transition: border-color var(--transition-fast);
+}
+
+.principles-list li:hover {
+  border-left-color: var(--brand-secondary);
 }
 
 .principles-list strong {
-  color: var(--brand-secondary);
   display: block;
-  font-size: 1.25rem;
+  color: var(--brand-secondary);
+  font-size: 1.05rem;
+  font-weight: 600;
   margin-bottom: var(--space-1);
+}
+
+.principles-list p {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  color: var(--text-muted);
+  max-width: 72ch;
 }
 
 .stack-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
 }
 
 .stack-category {
-  background: var(--card-bg);
-  padding: var(--space-6);
-  border-radius: 12px;
+  background: var(--bg-secondary);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
+  transition: border-color var(--transition-smooth), background-color var(--transition-smooth);
+}
+
+.stack-category:hover {
+  border-color: var(--brand-primary-border);
+  background: var(--bg-elevated);
+}
+
+.stack-index {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--brand-secondary);
+  margin-bottom: var(--space-2);
 }
 
 .stack-category h3 {
-  margin-bottom: var(--space-3);
-  font-size: 1.25rem;
+  margin-bottom: var(--space-2);
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
 .stack-category p {
+  margin: 0;
+  font-size: 0.92rem;
   color: var(--text-muted);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
-@media (max-width: 768px) {
-  .about-header h1 {
-    font-size: 3rem;
+@media (max-width: 640px) {
+  .subtitle {
+    font-size: 1.05rem;
   }
 }
 </style>

@@ -1,0 +1,21 @@
+{
+  "name": "hello-world-orbital",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Over-engineered Cloud Run microservice combining Sculta pure-Rust headless 3D B-Rep CAD with a Three.js orbital Earth micro-frontend to print 'Hello, World!' over the visitor's coordinates.",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "sculta-3d": "^0.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/three": "^0.175.0",
+    "three": "^0.175.0",
+    "typescript": "^5.8.2",
+    "vite": "^8.0.4"
+  }
+}

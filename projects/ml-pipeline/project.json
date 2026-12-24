@@ -1,7 +1,7 @@
 {
   "title": "ML Pipeline",
-  "description": "Real-time data processing and predictive modeling with Python.",
+  "description": "Interactive gradient descent visualizer & Python FastAPI engine comparing from-scratch NumPy math against Scikit-Learn.",
   "category": "Data Science",
   "level": "Advanced",
-  "tech": ["Python", "FastAPI", "Scikit-Learn", "Docker"]
+  "tech": ["Python", "FastAPI", "NumPy", "Scikit-Learn", "Docker"]
 }
