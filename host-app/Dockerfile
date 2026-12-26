@@ -30,7 +30,9 @@ ENV NODE_ENV=production
 ENV NITRO_HOST=0.0.0.0
 ENV PORT=8080
 
-COPY --from=builder /workspace/host-app/.output ./.output
+COPY --from=builder --chown=node:node /workspace/host-app/.output ./.output
+
+USER node
 
 EXPOSE 8080
 

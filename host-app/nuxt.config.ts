@@ -30,5 +30,30 @@ export default defineNuxtConfig({
       // Treat all tags with a dash as custom elements
       isCustomElement: (tag) => tag.includes('-')
     }
-  }
+  },
+  routeRules: {
+    '/**': {
+      headers: {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
+        'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+        'Content-Security-Policy': [
+          "default-src 'self'",
+          "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://*.run.app http://localhost:* http://127.0.0.1:*",
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.run.app http://localhost:* http://127.0.0.1:*",
+          "media-src 'self' blob: https://*.run.app https://storage.googleapis.com http://localhost:* http://127.0.0.1:*",
+          "connect-src 'self' https://*.run.app https://storage.googleapis.com http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
+          "font-src 'self' data:",
+          "worker-src 'self' blob:",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+          "frame-ancestors 'none'",
+        ].join('; '),
+      },
+    },
+  },
 })

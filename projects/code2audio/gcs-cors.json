@@ -1,8 +1,11 @@
 [
   {
-    "origin": ["*"],
+    "origin": [
+      "https://host-app-924816119236.us-central1.run.app",
+      "http://localhost:3000"
+    ],
     "method": ["PUT", "GET", "HEAD", "OPTIONS"],
-    "responseHeader": ["Content-Type", "Content-Length", "ETag"],
+    "responseHeader": ["Content-Type", "Content-Length", "ETag", "X-Goog-Content-Length-Range"],
     "maxAgeSeconds": 3600
   }
 ]

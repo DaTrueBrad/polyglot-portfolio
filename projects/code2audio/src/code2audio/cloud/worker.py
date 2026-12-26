@@ -35,6 +35,10 @@ logging.basicConfig(
 logger = logging.getLogger("code2audio.worker")
 
 
+MAX_FULL_CHUNKS = int(os.environ.get("CODE2AUDIO_MAX_CHUNKS", "1500"))
+MAX_FULL_LLM_CHUNKS = int(os.environ.get("CODE2AUDIO_MAX_LLM_CHUNKS", "250"))
+
+
 def _build_storage() -> StorageBackend:
     bucket = os.environ.get("CODE2AUDIO_BUCKET", "").strip()
     if bucket:
@@ -158,6 +162,13 @@ def execute_job(job_id: str, storage: StorageBackend) -> JobRecord:
                     max_code=opts.preview_max_code,
                 )
                 save_manifest(manifest, ws.chunks_json)
+            else:
+                llm_chunks = sum(1 for c in manifest.chunks if c.is_llm_narrated)
+                if len(manifest.chunks) > MAX_FULL_CHUNKS or llm_chunks > MAX_FULL_LLM_CHUNKS:
+                    raise ValueError(
+                        f"Book exceeds safety limits ({len(manifest.chunks)} chunks / "
+                        f"{llm_chunks} LLM blocks; max {MAX_FULL_CHUNKS} / {MAX_FULL_LLM_CHUNKS})."
+                    )
 
             job.chunk_counts = manifest.counts_by_kind()
             total_chunks = len(manifest.chunks)

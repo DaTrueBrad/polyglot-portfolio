@@ -69,9 +69,12 @@ gcloud iam service-accounts add-iam-policy-binding \
   --role="roles/iam.serviceAccountTokenCreator" \
   --project="$PROJECT_ID"
 
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+# Scope Cloud Run Job execution strictly to the code2audio-worker job (least privilege)
+gcloud run jobs add-iam-policy-binding code2audio-worker \
+  --region="$REGION" \
   --member="serviceAccount:code2audio-api-sa@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/run.developer"
+  --role="roles/run.jobsExecutorWithOverrides" \
+  --project="$PROJECT_ID"
 
 # Grant Worker SA: GCS bucket access
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \

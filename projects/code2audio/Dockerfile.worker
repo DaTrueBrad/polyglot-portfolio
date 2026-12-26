@@ -6,27 +6,32 @@ FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
-    PATH="/root/.local/bin:/app/.venv/bin:${PATH}"
+    UV_PYTHON_INSTALL_DIR=/opt/python \
+    PATH="/app/.venv/bin:${PATH}"
 
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends \
-      curl \
       ca-certificates \
       ffmpeg \
       espeak-ng \
       libsndfile1 \
       git && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    useradd --system --create-home --uid 10001 appuser
 
-# Install uv for fast reproducible Python 3.11 + CUDA dependency resolution
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+# Copy official uv binary from OCI image (avoids curl | sh)
+COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 
-COPY pyproject.toml config.yaml README.md ./
+COPY pyproject.toml uv.lock config.yaml README.md ./
 COPY assets ./assets
 COPY src ./src
 
-RUN uv sync --python 3.11 --extra worker --no-dev
+RUN uv sync --frozen --python 3.11 --extra worker --no-dev && \
+    chmod -R a+rX /opt/python && \
+    chown -R appuser:appuser /app
+
+USER appuser
 
 ENTRYPOINT ["python", "-m", "code2audio.cloud.worker"]

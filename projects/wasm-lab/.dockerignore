@@ -1,5 +1,9 @@
 target/
 pkg/
-Cargo.lock
 .git/
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
 *.log

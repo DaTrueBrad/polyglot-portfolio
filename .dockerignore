@@ -1,5 +1,10 @@
 .git
 .gitignore
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*credentials*.json
 **/node_modules
 **/.nuxt
 **/.output

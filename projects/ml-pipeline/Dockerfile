@@ -6,11 +6,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN useradd --system --no-create-home --uid 10001 appuser
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY engine ./engine
-COPY app ./app
+COPY --chown=appuser:appuser engine ./engine
+COPY --chown=appuser:appuser app ./app
+
+USER appuser
 
 EXPOSE 8080
 

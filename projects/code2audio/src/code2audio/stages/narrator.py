@@ -260,8 +260,13 @@ def run_narrator(
             model = config.model
             inline_images: Optional[list[tuple[str, str]]] = None
             if chunk.kind == "figure" and chunk.image_path:
-                img_file = workspace.root / chunk.image_path
-                if img_file.exists():
+                figures_root = workspace.figures_dir.resolve()
+                img_file = (workspace.root / chunk.image_path).resolve()
+                if not img_file.is_relative_to(figures_root) or img_file.suffix.lower() != ".png":
+                    raise ValueError(
+                        f"Rejected out-of-workspace figure path: {chunk.image_path!r}"
+                    )
+                if img_file.is_file():
                     if config.vision_model:
                         model = config.vision_model
                     mime, _ = mimetypes.guess_type(str(img_file))

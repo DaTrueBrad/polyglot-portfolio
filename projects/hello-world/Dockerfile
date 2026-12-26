@@ -20,8 +20,10 @@ ENV PORT=8080
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY --from=builder /app/dist ./dist
-COPY server ./server
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --chown=node:node server ./server
+
+USER node
 
 EXPOSE 8080
 

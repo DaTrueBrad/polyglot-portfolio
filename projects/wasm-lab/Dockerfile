@@ -1,31 +1,25 @@
 # Stage 1: Compile Rust -> WebAssembly (wasm32-unknown-unknown)
 FROM rust:1.85-slim AS builder
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
 RUN rustup target add wasm32-unknown-unknown \
-    && curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+    && cargo install --locked wasm-pack --version 0.13.1
 
 WORKDIR /build
 
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 
-RUN cargo test --lib \
-    && wasm-pack build --target web --release --out-dir pkg
+RUN cargo test --lib --locked \
+    && wasm-pack build --target web --release --out-dir pkg -- --locked
 
-# Stage 2: Lightweight Nginx runtime serving ES module + .wasm binary
-FROM nginx:1.27-alpine
+# Stage 2: Lightweight unprivileged Nginx runtime serving ES module + .wasm binary
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 ENV PORT=8080 \
     NGINX_ENVSUBST_FILTER=^PORT$
 
-RUN rm -f /etc/nginx/conf.d/default.conf
-
-COPY nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY --from=builder /build/pkg/ /usr/share/nginx/html/
+COPY --chown=nginx:nginx nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=builder --chown=nginx:nginx /build/pkg/ /usr/share/nginx/html/
 
 EXPOSE 8080
 

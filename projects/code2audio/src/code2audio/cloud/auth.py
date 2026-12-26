@@ -8,7 +8,7 @@ import hmac
 import json
 import os
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -34,28 +34,62 @@ class VerifiedSession:
 
 
 class SlidingWindowRateLimiter:
-    """In-memory per-IP sliding window limiter for passphrase unlock attempts."""
+    """In-memory per-IP + global sliding window limiter for passphrase unlock attempts."""
 
-    def __init__(self, *, max_attempts: int = 8, window_seconds: int = 900) -> None:
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 8,
+        window_seconds: int = 900,
+        global_max_attempts: int = 25,
+        max_tracked_keys: int = 2048,
+    ) -> None:
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
-        self._attempts: dict[str, deque[float]] = defaultdict(deque)
+        self.global_max_attempts = max(global_max_attempts, max_attempts)
+        self.max_tracked_keys = max(64, max_tracked_keys)
+        self._attempts: OrderedDict[str, deque[float]] = OrderedDict()
+        self._global_attempts: deque[float] = deque()
 
-    def _prune(self, key: str, now: float) -> deque[float]:
-        bucket = self._attempts[key]
+    def _prune_deque(self, bucket: deque[float], now: float) -> deque[float]:
         cutoff = now - self.window_seconds
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
         return bucket
 
+    def _prune(self, key: str, now: float) -> deque[float]:
+        bucket = self._attempts.get(key)
+        if bucket is None:
+            return deque()
+        self._prune_deque(bucket, now)
+        if not bucket:
+            self._attempts.pop(key, None)
+            return deque()
+        self._attempts.move_to_end(key)
+        return bucket
+
     def is_limited(self, key: str) -> bool:
         now = time.monotonic()
+        self._prune_deque(self._global_attempts, now)
+        if len(self._global_attempts) >= self.global_max_attempts:
+            return True
         bucket = self._prune(key, now)
         return len(bucket) >= self.max_attempts
 
     def record_failure(self, key: str) -> None:
         now = time.monotonic()
-        bucket = self._prune(key, now)
+        self._prune_deque(self._global_attempts, now)
+        self._global_attempts.append(now)
+
+        bucket = self._attempts.get(key)
+        if bucket is None:
+            if len(self._attempts) >= self.max_tracked_keys:
+                self._attempts.popitem(last=False)
+            bucket = deque()
+            self._attempts[key] = bucket
+        else:
+            self._prune_deque(bucket, now)
+            self._attempts.move_to_end(key)
         bucket.append(now)
 
     def clear(self, key: str) -> None:
