@@ -739,7 +739,7 @@ onBeforeUnmount(() => {
             <base-badge
               :variant="healthInfo?.gpu_job_configured ? 'primary' : 'neutral'"
               size="sm"
-              :label="healthInfo?.gpu_job_configured ? 'NVIDIA L4 Cloud Run Job' : 'Local Dev Simulator'"
+              :label="healthInfo?.gpu_job_configured ? 'NVIDIA L4 Cloud Run Job' : healthInfo?.dispatcher === 'gpu-disabled' ? 'CPU Demo Mode (GPU Off)' : 'Local Dev Simulator'"
             ></base-badge>
 
             <base-badge

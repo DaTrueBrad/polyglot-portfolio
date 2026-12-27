@@ -101,7 +101,7 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: 'Target service to build & deploy ("auto" uses git path diff, "all" deploys every service)'
+        description: 'Target service to build & deploy ("auto" uses git path diff, "all" deploys all CPU services excluding optional GPU worker)'
         required: false
         default: 'auto'
         type: choice
@@ -113,6 +113,7 @@ on:
           - task-queue
           - wasm-lab
           - code2audio
+          - code2audio-gpu-worker
           - hello-world
           - host-app
 
@@ -140,6 +141,7 @@ jobs:
       task_queue: ${{ steps.resolve.outputs.task_queue }}
       wasm_lab: ${{ steps.resolve.outputs.wasm_lab }}
       code2audio: ${{ steps.resolve.outputs.code2audio }}
+      code2audio_gpu_worker: ${{ steps.resolve.outputs.code2audio_gpu_worker }}
       hello_world: ${{ steps.resolve.outputs.hello_world }}
       host_app: ${{ steps.resolve.outputs.host_app }}
     steps:
@@ -222,6 +224,7 @@ jobs:
           tq="false"
           wasm="false"
           c2a="false"
+          c2a_gpu="false"
           hw="false"
           host="false"
 
@@ -244,6 +247,9 @@ jobs:
                 ;;
               code2audio)
                 c2a="true"
+                ;;
+              code2audio-gpu-worker)
+                c2a_gpu="true"
                 ;;
               hello-world)
                 hw="true"
@@ -277,6 +283,7 @@ jobs:
             echo "task_queue=${tq}"
             echo "wasm_lab=${wasm}"
             echo "code2audio=${c2a}"
+            echo "code2audio_gpu_worker=${c2a_gpu}"
             echo "hello_world=${hw}"
             echo "host_app=${host}"
           } >> "${GITHUB_OUTPUT}"
@@ -289,7 +296,8 @@ jobs:
             echo "| \`ml-pipeline\` | \`${ml}\` |"
             echo "| \`task-queue\` | \`${tq}\` |"
             echo "| \`wasm-lab\` | \`${wasm}\` |"
-            echo "| \`code2audio\` | \`${c2a}\` |"
+            echo "| \`code2audio\` (CPU API) | \`${c2a}\` |"
+            echo "| \`code2audio-gpu-worker\` (manual only) | \`${c2a_gpu}\` |"
             echo "| \`hello-world\` | \`${hw}\` |"
             echo "| \`host-app\` | \`${host}\` |"
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -663,10 +671,10 @@ jobs:
           echo "Deployed **wasm-lab** -> ${SERVICE_URL}" >> "${GITHUB_STEP_SUMMARY}"
 
   # ============================================================================
-  # 2e. Deploy Code2Audio (CPU Control Plane API + NVIDIA L4 Cloud Run GPU Job)
+  # 2e. Deploy Code2Audio CPU Control Plane API (no GPU provisioned on push)
   # ============================================================================
   deploy-code2audio:
-    name: Deploy code2audio (API + L4 GPU Job)
+    name: Deploy code2audio (CPU API)
     needs: detect-changes
     if: needs.detect-changes.outputs.code2audio == 'true'
     runs-on: ubuntu-latest
@@ -688,7 +696,7 @@ jobs:
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
 
-      - name: Build & deploy code2audio-api Service and code2audio-worker GPU Job
+      - name: Build & deploy code2audio-api (CPU-only Control Plane)
         id: deploy
         env:
           GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
@@ -711,9 +719,8 @@ jobs:
           BUCKET="${C2A_BUCKET_VAR:-${PROJECT_ID}-code2audio-jobs}"
           REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}"
           API_IMAGE="${REGISTRY}/code2audio-api:${GITHUB_SHA}"
-          WORKER_IMAGE="${REGISTRY}/code2audio-worker:${GITHUB_SHA}"
           API_SA="code2audio-api-sa@${PROJECT_ID}.iam.gserviceaccount.com"
-          WORKER_SA="code2audio-worker-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+          FALLBACK_RUNTIME_SA="portfolio-public-runtime-sa@${PROJECT_ID}.iam.gserviceaccount.com"
 
           # 1. Build & push lightweight CPU Control Plane API container
           gcloud builds submit projects/code2audio \
@@ -739,9 +746,32 @@ jobs:
           if [ -n "${HOST_URL}" ]; then
             CORS_LIST="${HOST_URL%/},${CORS_LIST}"
           fi
-          FALLBACK_RUNTIME_SA="portfolio-public-runtime-sa@${PROJECT_ID}.iam.gserviceaccount.com"
 
-          API_ENV="GCP_PROJECT_ID=${PROJECT_ID}|GCP_REGION=${REGION}|CLOUD_RUN_WORKER_JOB=code2audio-worker|CODE2AUDIO_BUCKET=${BUCKET}|CODE2AUDIO_DISPATCHER=cloudrun|GCS_SIGNING_SERVICE_ACCOUNT=${API_SA}|CORS_ORIGINS=${CORS_LIST}"
+          # Enable live Cloud Run GPU job wiring ONLY when all optional prerequisites exist
+          HAS_API_SA="false"
+          HAS_BUCKET="false"
+          HAS_GPU_JOB="false"
+          if gcloud iam service-accounts describe "${API_SA}" --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
+            HAS_API_SA="true"
+          fi
+          if gcloud storage buckets describe "gs://${BUCKET}" --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
+            HAS_BUCKET="true"
+          fi
+          if gcloud run jobs describe code2audio-worker --region "${REGION}" --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
+            HAS_GPU_JOB="true"
+          fi
+
+          if [ "${HAS_API_SA}" = "true" ] && [ "${HAS_BUCKET}" = "true" ] && [ "${HAS_GPU_JOB}" = "true" ]; then
+            RUNTIME_SA="${API_SA}"
+            MODE_SUMMARY="GPU-linked (GCS + code2audio-worker)"
+            API_ENV="GCP_PROJECT_ID=${PROJECT_ID}|GCP_REGION=${REGION}|CLOUD_RUN_WORKER_JOB=code2audio-worker|CODE2AUDIO_BUCKET=${BUCKET}|CODE2AUDIO_DISPATCHER=cloudrun|GCS_SIGNING_SERVICE_ACCOUNT=${API_SA}|CORS_ORIGINS=${CORS_LIST}"
+          else
+            echo "::notice::Deploying code2audio-api in CPU-only demo mode (api_sa=${HAS_API_SA}, bucket=${HAS_BUCKET}, gpu_job=${HAS_GPU_JOB}). No GPU or GCS bucket is required."
+            RUNTIME_SA="${FALLBACK_RUNTIME_SA}"
+            MODE_SUMMARY="CPU-only demo mode (GPU worker disabled)"
+            API_ENV="CODE2AUDIO_DISPATCHER=disabled|CODE2AUDIO_DATA_DIR=/tmp/code2audio-data|CORS_ORIGINS=${CORS_LIST}"
+          fi
+
           if [ -n "${EXISTING_C2A_URL}" ]; then
             API_ENV="${API_ENV}|CODE2AUDIO_PUBLIC_BASE_URL=${EXISTING_C2A_URL%/}"
           fi
@@ -749,6 +779,7 @@ jobs:
           API_DEPLOY_ARGS=(
             run deploy code2audio-api
             --image "${API_IMAGE}"
+            --service-account "${RUNTIME_SA}"
             --region "${REGION}"
             --platform managed
             --allow-unauthenticated
@@ -760,14 +791,7 @@ jobs:
             --set-env-vars "^|^${API_ENV}"
           )
 
-          if gcloud iam service-accounts describe "${API_SA}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
-            API_DEPLOY_ARGS+=(--service-account "${API_SA}")
-          else
-            echo "::warning::Service account ${API_SA} not found yet; using zero-privilege ${FALLBACK_RUNTIME_SA}."
-            API_DEPLOY_ARGS+=(--service-account "${FALLBACK_RUNTIME_SA}")
-          fi
-
-          if gcloud secrets describe code2audio-studio-passphrase --project "${PROJECT_ID}" >/dev/null 2>&1; then
+          if gcloud secrets describe code2audio-studio-passphrase --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
             API_DEPLOY_ARGS+=(--set-secrets "STUDIO_PASSPHRASE=code2audio-studio-passphrase:latest")
           else
             echo "::warning::Secret 'code2audio-studio-passphrase' not found; Studio unlock will stay locked until created."
@@ -780,7 +804,60 @@ jobs:
             --project "${PROJECT_ID}" \
             --format='value(status.url)')"
 
-          # 3. Build & push NVIDIA L4 Cloud Run GPU Job worker image
+          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "Deployed **code2audio-api** -> ${SERVICE_URL} (${MODE_SUMMARY})" >> "${GITHUB_STEP_SUMMARY}"
+
+  # ============================================================================
+  # 2e-gpu. Optional Manual Deploy for Code2Audio NVIDIA L4 GPU Worker Job
+  #         NEVER runs on push to main or workflow_dispatch service="all"
+  # ============================================================================
+  deploy-code2audio-gpu-worker:
+    name: Deploy code2audio-worker (Manual L4 GPU Job)
+    needs: detect-changes
+    if: github.event_name == 'workflow_dispatch' && needs.detect-changes.outputs.code2audio_gpu_worker == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+
+      - name: Build & deploy code2audio-worker NVIDIA L4 GPU Job
+        env:
+          GCP_PROJECT_VAR: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION_VAR: ${{ vars.GCP_REGION }}
+          GAR_REPO_VAR: ${{ vars.GAR_REPOSITORY }}
+          C2A_BUCKET_VAR: ${{ vars.CODE2AUDIO_BUCKET }}
+          GCP_SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+
+          REGION="${GCP_REGION_VAR:-${DEFAULT_GCP_REGION}}"
+          GAR_REPO="${GAR_REPO_VAR:-${DEFAULT_GAR_REPO}}"
+          PROJECT_ID="${GCP_PROJECT_VAR:-$(echo "${GCP_SA}" | sed -E 's/^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$/\1/')}"
+
+          if [ -z "${PROJECT_ID}" ] || [[ "${PROJECT_ID}" == *"@"* ]]; then
+            echo "::error::Could not resolve GCP_PROJECT_ID. Set repository variable GCP_PROJECT_ID."
+            exit 1
+          fi
+
+          BUCKET="${C2A_BUCKET_VAR:-${PROJECT_ID}-code2audio-jobs}"
+          REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}"
+          WORKER_IMAGE="${REGISTRY}/code2audio-worker:${GITHUB_SHA}"
+          WORKER_SA="code2audio-worker-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+          FALLBACK_RUNTIME_SA="portfolio-public-runtime-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+
+          # 1. Build & push NVIDIA L4 Cloud Run GPU Job worker image
           gcloud builds submit projects/code2audio \
             --config projects/code2audio/cloudbuild.worker.yaml \
             --substitutions "_IMAGE=${WORKER_IMAGE}" \
@@ -791,7 +868,7 @@ jobs:
             "${REGISTRY}/code2audio-worker:latest" \
             --quiet
 
-          # 4. Create or update the scale-to-zero NVIDIA L4 Cloud Run GPU Job
+          # 2. Create or update the scale-to-zero NVIDIA L4 Cloud Run GPU Job
           JOB_DEPLOY_ARGS=(
             run jobs deploy code2audio-worker
             --image "${WORKER_IMAGE}"
@@ -807,13 +884,13 @@ jobs:
             --set-env-vars "CODE2AUDIO_BUCKET=${BUCKET},GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION}"
           )
 
-          if gcloud iam service-accounts describe "${WORKER_SA}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+          if gcloud iam service-accounts describe "${WORKER_SA}" --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
             JOB_DEPLOY_ARGS+=(--service-account "${WORKER_SA}")
           else
             JOB_DEPLOY_ARGS+=(--service-account "${FALLBACK_RUNTIME_SA}")
           fi
 
-          if gcloud secrets describe code2audio-gemini-api-key --project "${PROJECT_ID}" >/dev/null 2>&1; then
+          if gcloud secrets describe code2audio-gemini-api-key --project "${PROJECT_ID}" --quiet >/dev/null 2>&1; then
             JOB_DEPLOY_ARGS+=(--set-secrets "GEMINI_API_KEY=code2audio-gemini-api-key:latest")
           else
             echo "::warning::Secret 'code2audio-gemini-api-key' not found; create it in Secret Manager before running GPU jobs."
@@ -821,8 +898,7 @@ jobs:
 
           gcloud "${JOB_DEPLOY_ARGS[@]}"
 
-          echo "url=${SERVICE_URL}" >> "${GITHUB_OUTPUT}"
-          echo "Deployed **code2audio-api** -> ${SERVICE_URL} + **code2audio-worker** (NVIDIA L4 GPU Job)" >> "${GITHUB_STEP_SUMMARY}"
+          echo "Deployed **code2audio-worker** (NVIDIA L4 GPU Job)" >> "${GITHUB_STEP_SUMMARY}"
 
   # ============================================================================
   # 2f. Deploy Hello World Orbital Service (Sculta Rust B-Rep CAD + Three.js MFE)

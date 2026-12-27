@@ -21,6 +21,7 @@ from code2audio import __version__
 from code2audio.cloud.auth import StudioAuthManager, VerifiedSession
 from code2audio.cloud.dispatcher import (
     CloudRunJobsDispatcher,
+    DisabledGPUDispatcher,
     JobDispatcher,
     LocalSimulatedDispatcher,
 )
@@ -140,6 +141,8 @@ def _default_storage() -> StorageBackend:
 
 def _default_dispatcher(storage: StorageBackend) -> JobDispatcher:
     mode = os.environ.get("CODE2AUDIO_DISPATCHER", "").strip().lower()
+    if mode in ("disabled", "none", "off"):
+        return DisabledGPUDispatcher()
     if mode == "cloudrun" or (
         not mode and os.environ.get("CODE2AUDIO_BUCKET", "").strip()
     ):
@@ -200,8 +203,16 @@ def create_app(
             )
         return session
 
+    def _safe_list_jobs(limit: int) -> tuple[list[JobRecord], bool]:
+        try:
+            return store.list_jobs(limit=limit), True
+        except Exception as exc:
+            logger.warning("Job storage unavailable during list_jobs: %s", exc)
+            return [], False
+
     def _active_job_count() -> int:
-        return sum(1 for j in store.list_jobs(limit=50) if j.state in ACTIVE_JOB_STATES)
+        jobs, _ = _safe_list_jobs(50)
+        return sum(1 for j in jobs if j.state in ACTIVE_JOB_STATES)
 
     def _public_base_url(request: Request) -> str:
         override = os.environ.get("CODE2AUDIO_PUBLIC_BASE_URL", "").strip()
@@ -211,16 +222,18 @@ def create_app(
 
     @api.get("/health")
     def health() -> dict[str, object]:
+        jobs, storage_ok = _safe_list_jobs(50)
         return {
             "status": "ok",
             "service": "code2audio-api",
             "version": __version__,
             "storage": store.backend_name,
+            "storage_ready": storage_ok,
             "dispatcher": disp.dispatcher_name,
             "gpu_job_configured": disp.is_gpu_configured,
             "studio_auth_configured": auth.is_configured,
             "default_gemini_model": "gemini-2.5-flash",
-            "active_jobs": _active_job_count(),
+            "active_jobs": sum(1 for j in jobs if j.state in ACTIVE_JOB_STATES),
             "max_active_jobs": max_concurrent,
         }
 
@@ -286,6 +299,14 @@ def create_app(
         request: Request,
         _session: VerifiedSession = Depends(_require_session),
     ) -> UploadUrlResponse:
+        if disp.dispatcher_name == "gpu-disabled":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Live GPU job processing is currently disabled on this deployment. "
+                    "The public audio excerpt demo remains available."
+                ),
+            )
         clean_name = Path(body.filename).name
         if not clean_name.lower().endswith(".pdf"):
             raise HTTPException(
@@ -377,6 +398,14 @@ def create_app(
         body: CreateJobRequest,
         _session: VerifiedSession = Depends(_require_session),
     ) -> JobRecord:
+        if disp.dispatcher_name == "gpu-disabled":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Live GPU job processing is currently disabled on this deployment. "
+                    "The public audio excerpt demo remains available."
+                ),
+            )
         job_id = _validate_job_id_or_400(body.job_id)
         if body.options.gemini_model not in ALLOWED_GEMINI_MODELS:
             raise HTTPException(
@@ -452,7 +481,8 @@ def create_app(
         limit: int = Query(default=15, ge=1, le=50),
         session: Optional[VerifiedSession] = Depends(_optional_session),
     ) -> dict[str, object]:
-        jobs = [j for j in store.list_jobs(limit=limit) if j.state != "awaiting_upload"]
+        raw_jobs, _storage_ok = _safe_list_jobs(limit)
+        jobs = [j for j in raw_jobs if j.state != "awaiting_upload"]
         if session is not None:
             return {
                 "authenticated": True,

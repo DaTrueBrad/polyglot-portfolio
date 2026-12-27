@@ -131,6 +131,19 @@ class CloudRunJobsDispatcher:
                 client.close()
 
 
+class DisabledGPUDispatcher:
+    """Safe no-op dispatcher used when the optional GPU worker is not deployed."""
+
+    dispatcher_name = "gpu-disabled"
+    is_gpu_configured = False
+
+    def dispatch(self, job: JobRecord) -> DispatchResult:
+        raise RuntimeError(
+            "GPU worker is disabled on this deployment. Deploy the optional "
+            "code2audio-gpu-worker Cloud Run Job to enable live PDF conversion."
+        )
+
+
 class LocalSimulatedDispatcher:
     """Local dev & test dispatcher that walks a job through all 5 stages without a GPU."""
 
