@@ -73,3 +73,15 @@ bun run preview
 ```
 
 Check out the [deployment documentation](https://nuxt.com/docs/getting-started/deployment) for more information.
+
+## Smoke Check
+
+`host-app` does not bundle a browser test runner. For a zero-dependency content and link smoke test against a running server (`npm run dev` or `npm run preview`), run:
+
+```bash
+npm run test:smoke
+# or point at another origin:
+BASE_URL=http://localhost:3001 npm run test:smoke
+```
+
+It verifies the rendered SSR HTML of `/about` contains its expected sections and that every internal link on the page resolves with HTTP 200.
