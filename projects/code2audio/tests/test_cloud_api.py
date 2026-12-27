@@ -250,3 +250,69 @@ def test_security_hardening_guards(tmp_path: Path) -> None:
         content=b"NOT_A_PDF_HEADER",
     )
     assert bad_put.status_code == 400
+
+
+def test_disabled_gpu_dispatcher_keeps_demo_live_and_blocks_gpu_jobs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("CODE2AUDIO_DISPATCHER", "disabled")
+    storage = LocalStorageBackend(tmp_path / "data")
+    auth = StudioAuthManager(passphrase="super-secret-studio-pass", ttl_seconds=3600)
+    app = create_app(storage=storage, auth_manager=auth, max_active_jobs=2)
+    client = TestClient(app)
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    body = health.json()
+    assert body["status"] == "ok"
+    assert body["dispatcher"] == "gpu-disabled"
+    assert body["gpu_job_configured"] is False
+    assert body["storage_ready"] is True
+
+    assert client.get("/sample").status_code == 200
+    assert client.get("/sample/audio").status_code == 200
+
+    jobs_res = client.get("/jobs")
+    assert jobs_res.status_code == 200
+    assert jobs_res.json()["jobs"] == []
+
+    tok = client.post("/auth/unlock", json={"passphrase": "super-secret-studio-pass"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    up_res = client.post(
+        "/jobs/upload-url",
+        headers=hdr,
+        json={"filename": "book.pdf", "file_size_bytes": 1024},
+    )
+    assert up_res.status_code == 503
+
+    enq_res = client.post(
+        "/jobs",
+        headers=hdr,
+        json={"job_id": "c2a_1234567890ab", "filename": "book.pdf"},
+    )
+    assert enq_res.status_code == 503
+
+
+def test_storage_failure_resilience_in_health_and_jobs(tmp_path: Path) -> None:
+    class _BrokenListStorage(LocalStorageBackend):
+        def list_jobs(self, limit: int = 20) -> list[JobRecord]:
+            raise RuntimeError("bucket not found")
+
+    storage = _BrokenListStorage(tmp_path / "data")
+    dispatcher = LocalSimulatedDispatcher(storage, step_delay_seconds=0.0, run_async=False)
+    auth = StudioAuthManager(passphrase="super-secret-studio-pass", ttl_seconds=3600)
+    app = create_app(storage=storage, dispatcher=dispatcher, auth_manager=auth, max_active_jobs=2)
+    client = TestClient(app)
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    body = health.json()
+    assert body["status"] == "ok"
+    assert body["storage_ready"] is False
+    assert body["active_jobs"] == 0
+
+    jobs_res = client.get("/jobs")
+    assert jobs_res.status_code == 200
+    assert jobs_res.json()["jobs"] == []
+    assert jobs_res.json()["active_jobs"] == 0

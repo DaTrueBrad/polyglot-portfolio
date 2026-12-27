@@ -114,6 +114,8 @@ gcloud iam service-accounts add-iam-policy-binding \
 
 Then set one optional GitHub Repository Variable (`CODE2AUDIO_BUCKET=${PROJECT_ID}-code2audio-jobs` — or leave it unset to default to `${PROJECT_ID}-code2audio-jobs`), and push to `main`!
 
+> **CI/CD GPU safety note:** Pushes to `main` and `workflow_dispatch` with `service: all` deploy **only** the CPU-only `code2audio-api` service — no NVIDIA L4 GPU worker is built or provisioned automatically. When the optional bucket, `code2audio-api-sa`, and `code2audio-worker` job are not present, the API runs safely in CPU-only demo mode (`CODE2AUDIO_DISPATCHER=disabled`). To build and deploy the optional GPU worker later, run the workflow manually via `workflow_dispatch` with `service: code2audio-gpu-worker`.
+
 ---
 
 ## Local Development & Tests
