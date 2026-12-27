@@ -186,13 +186,22 @@ pub struct Simulation {
     pointer_strength: f32,
 }
 
+#[inline]
+fn sanitize_world_dim(value: f32) -> f32 {
+    if !value.is_finite() {
+        120.0
+    } else {
+        value.clamp(120.0, 16384.0)
+    }
+}
+
 #[wasm_bindgen]
 impl Simulation {
     #[wasm_bindgen(constructor)]
     pub fn new(count: usize, width: f32, height: f32, preset: u8, seed: u32) -> Simulation {
         let clamped_count = count.clamp(1, MAX_PARTICLES);
-        let w = width.max(120.0);
-        let h = height.max(120.0);
+        let w = sanitize_world_dim(width);
+        let h = sanitize_world_dim(height);
         let cols = ((w / CELL_SIZE).ceil() as usize).max(1);
         let rows = ((h / CELL_SIZE).ceil() as usize).max(1);
         let num_cells = cols * rows;
@@ -268,11 +277,11 @@ impl Simulation {
 
     /// Updates interactive pointer field (`mode`: `1` = Attractor, `-1` = Repulsor, `0` = Off).
     pub fn set_pointer(&mut self, x: f32, y: f32, mode: i8, radius: f32, strength: f32) {
-        self.pointer_x = x;
-        self.pointer_y = y;
+        self.pointer_x = if x.is_finite() { x.clamp(0.0, self.width) } else { self.width * 0.5 };
+        self.pointer_y = if y.is_finite() { y.clamp(0.0, self.height) } else { self.height * 0.5 };
         self.pointer_mode = mode.clamp(-1, 1);
-        self.pointer_radius = radius.max(24.0);
-        self.pointer_strength = strength.clamp(0.1, 4.0);
+        self.pointer_radius = if radius.is_finite() { radius.clamp(24.0, 2048.0) } else { 220.0 };
+        self.pointer_strength = if strength.is_finite() { strength.clamp(0.1, 4.0) } else { 1.0 };
     }
 
     pub fn clear_pointer(&mut self) {
@@ -281,8 +290,8 @@ impl Simulation {
 
     /// Resizes world bounds and spatial hash dimensions without discarding active particles.
     pub fn resize_world(&mut self, width: f32, height: f32) {
-        let w = width.max(120.0);
-        let h = height.max(120.0);
+        let w = sanitize_world_dim(width);
+        let h = sanitize_world_dim(height);
         if (w - self.width).abs() < 0.5 && (h - self.height).abs() < 0.5 {
             return;
         }

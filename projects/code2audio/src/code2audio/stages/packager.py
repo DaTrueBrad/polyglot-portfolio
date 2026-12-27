@@ -40,6 +40,7 @@ def _escape_ffmetadata_value(value: str) -> str:
         .replace("=", "\\=")
         .replace(";", "\\;")
         .replace("#", "\\#")
+        .replace("\r", " ")
         .replace("\n", " ")
     )
 

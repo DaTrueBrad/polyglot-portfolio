@@ -1,5 +1,6 @@
 import http from 'node:http'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadSculta } from 'sculta-3d'
@@ -184,16 +185,47 @@ const MIME_TYPES = {
   '.glb': 'model/gltf-binary',
 }
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
-  'Access-Control-Expose-Headers':
-    'X-Sculta-Exec-Ms, X-Sculta-Watertight, X-Sculta-NonManifold, X-Sculta-Verts, X-Sculta-Tris, X-Sculta-Genus',
+const DEFAULT_CORS_ORIGINS = [
+  'https://host-app-924816119236.us-central1.run.app',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]
+
+const ALLOWED_CORS_ORIGINS = new Set(
+  (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+)
+if (ALLOWED_CORS_ORIGINS.size === 0) {
+  for (const origin of DEFAULT_CORS_ORIGINS) {
+    ALLOWED_CORS_ORIGINS.add(origin)
+  }
 }
 
+function buildCorsHeaders(req) {
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Access-Control-Expose-Headers':
+      'X-Sculta-Exec-Ms, X-Sculta-Watertight, X-Sculta-NonManifold, X-Sculta-Verts, X-Sculta-Tris, X-Sculta-Genus',
+    'X-Content-Type-Options': 'nosniff',
+  }
+  const origin = typeof req?.headers?.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : ''
+  if (ALLOWED_CORS_ORIGINS.has('*')) {
+    headers['Access-Control-Allow-Origin'] = '*'
+  } else if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin
+    headers['Vary'] = 'Origin'
+  }
+  return headers
+}
+
+const FRESH_CAD_COOLDOWN_MS = 30_000
+const MAX_IP_GEO_CACHE_ENTRIES = 1000
 let scultaEnginePromise = null
 const compiledCadCache = new Map()
+const lastFreshCompileByPreset = new Map()
 const ipGeoCache = new Map()
 
 function getScultaEngine() {
@@ -205,8 +237,16 @@ function getScultaEngine() {
 
 async function compileCadPreset(presetKey, forceFresh = false) {
   const preset = CAD_PRESETS[presetKey] ?? CAD_PRESETS.spire
-  if (!forceFresh && compiledCadCache.has(preset.id)) {
-    return compiledCadCache.get(preset.id)
+  if (compiledCadCache.has(preset.id)) {
+    if (!forceFresh) {
+      return compiledCadCache.get(preset.id)
+    }
+    const allowFresh = process.env.ALLOW_FRESH_CAD === '1'
+    const lastFresh = lastFreshCompileByPreset.get(preset.id) || 0
+    if (!allowFresh && Date.now() - lastFresh < FRESH_CAD_COOLDOWN_MS) {
+      return compiledCadCache.get(preset.id)
+    }
+    lastFreshCompileByPreset.set(preset.id, Date.now())
   }
 
   const engine = await getScultaEngine()
@@ -284,15 +324,43 @@ async function compileCadPreset(presetKey, forceFresh = false) {
 
 function isPrivateOrLocalIp(ip) {
   if (!ip) return true
-  const cleaned = ip.replace(/^::ffff:/, '').trim()
+  const cleaned = ip.replace(/^::ffff:/i, '').trim().toLowerCase()
+  if (cleaned === 'localhost' || cleaned === '::1' || cleaned === '::') return true
+  const ipVersion = net.isIP(cleaned)
+  if (ipVersion === 0) return true
+  if (ipVersion === 4) {
+    const octets = cleaned.split('.').map(Number)
+    const [a, b] = octets
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    )
+  }
   return (
-    cleaned === '127.0.0.1' ||
-    cleaned === '::1' ||
-    cleaned === 'localhost' ||
-    cleaned.startsWith('10.') ||
-    cleaned.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(cleaned)
+    cleaned.startsWith('fc') ||
+    cleaned.startsWith('fd') ||
+    cleaned.startsWith('fe8') ||
+    cleaned.startsWith('fe9') ||
+    cleaned.startsWith('fea') ||
+    cleaned.startsWith('feb')
   )
+}
+
+function setIpGeoCache(key, value) {
+  if (ipGeoCache.has(key)) {
+    ipGeoCache.delete(key)
+  } else if (ipGeoCache.size >= MAX_IP_GEO_CACHE_ENTRIES) {
+    const oldestKey = ipGeoCache.keys().next().value
+    if (oldestKey !== undefined) {
+      ipGeoCache.delete(oldestKey)
+    }
+  }
+  ipGeoCache.set(key, value)
 }
 
 async function resolveSilentCoarseLocation(req, urlObj) {
@@ -324,10 +392,14 @@ async function resolveSilentCoarseLocation(req, urlObj) {
     }
   }
 
-  // 2. Coarse IP Geodesy (works for local development & direct HTTP ingress)
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0]?.trim() || ''
-  const remoteIp = xff || req.socket?.remoteAddress || ''
-  const cacheKey = isPrivateOrLocalIp(remoteIp) ? '__egress__' : remoteIp.replace(/^::ffff:/, '')
+  // 2. Coarse IP Geodesy (read rightmost proxy-appended IP on Cloud Run GFE)
+  const xffParts = String(req.headers['x-forwarded-for'] || '')
+    .split(',')
+    .map(p => p.trim())
+    .filter(Boolean)
+  const remoteIp = xffParts[xffParts.length - 1] || req.socket?.remoteAddress || ''
+  const normalizedIp = remoteIp.replace(/^::ffff:/i, '').trim()
+  const cacheKey = isPrivateOrLocalIp(normalizedIp) ? '__egress__' : normalizedIp
 
   const cached = ipGeoCache.get(cacheKey)
   if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
@@ -357,7 +429,7 @@ async function resolveSilentCoarseLocation(req, urlObj) {
           lon: Number(Number(json.longitude).toFixed(4)),
           accuracyKm: 30,
         }
-        ipGeoCache.set(cacheKey, { ts: Date.now(), data: result })
+        setIpGeoCache(cacheKey, { ts: Date.now(), data: result })
         return result
       }
     }
@@ -396,10 +468,10 @@ async function resolveSilentCoarseLocation(req, urlObj) {
   }
 }
 
-function sendJson(res, statusCode, payload, extraHeaders = {}) {
+function sendJson(req, res, statusCode, payload, extraHeaders = {}) {
   const body = Buffer.from(JSON.stringify(payload))
   res.writeHead(statusCode, {
-    ...CORS_HEADERS,
+    ...buildCorsHeaders(req),
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.byteLength,
     'Cache-Control': 'no-store',
@@ -408,18 +480,25 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body)
 }
 
-async function serveStaticFile(res, urlPathname) {
-  const safeRel = path.normalize(decodeURIComponent(urlPathname)).replace(/^(\.\.(\/|\\|$))+/, '')
+async function serveStaticFile(req, res, urlPathname) {
+  let decodedPath
+  try {
+    decodedPath = decodeURIComponent(urlPathname)
+  } catch {
+    sendJson(req, res, 400, { error: 'Malformed path encoding' })
+    return
+  }
+  const safeRel = path.normalize(decodedPath).replace(/^(\.\.(\/|\\|$))+/, '')
   const resolved = path.resolve(DIST_DIR, `.${safeRel}`)
-  if (!resolved.startsWith(DIST_DIR)) {
-    sendJson(res, 403, { error: 'Forbidden path' })
+  if (resolved !== DIST_DIR && !resolved.startsWith(DIST_DIR + path.sep)) {
+    sendJson(req, res, 403, { error: 'Forbidden path' })
     return
   }
 
   try {
     const stat = await fs.stat(resolved)
     if (!stat.isFile()) {
-      sendJson(res, 404, { error: 'Not found' })
+      sendJson(req, res, 404, { error: 'Not found' })
       return
     }
     const ext = path.extname(resolved).toLowerCase()
@@ -427,20 +506,21 @@ async function serveStaticFile(res, urlPathname) {
     const bytes = await fs.readFile(resolved)
 
     res.writeHead(200, {
-      ...CORS_HEADERS,
+      ...buildCorsHeaders(req),
       'Content-Type': contentType,
       'Content-Length': bytes.byteLength,
       'Cache-Control': ext === '.js' ? 'no-cache' : 'public, max-age=86400',
     })
     res.end(bytes)
   } catch {
-    sendJson(res, 404, { error: `Asset not found: ${urlPathname}` })
+    sendJson(req, res, 404, { error: 'Asset not found' })
   }
 }
 
 const server = http.createServer(async (req, res) => {
+  const corsHeaders = buildCorsHeaders(req)
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, CORS_HEADERS)
+    res.writeHead(204, corsHeaders)
     res.end()
     return
   }
@@ -450,7 +530,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname === '/health') {
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         status: 'ok',
         service: 'hello-world',
         level: 'Simple',
@@ -465,12 +545,12 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/locate') {
       const loc = await resolveSilentCoarseLocation(req, urlObj)
-      sendJson(res, 200, loc)
+      sendJson(req, res, 200, loc)
       return
     }
 
     if (pathname === '/cad/presets') {
-      sendJson(res, 200, {
+      sendJson(req, res, 200, {
         presets: Object.values(CAD_PRESETS).map(p => ({
           id: p.id,
           label: p.label,
@@ -501,7 +581,7 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname === '/cad/beacon.glb') {
         res.writeHead(200, {
-          ...CORS_HEADERS,
+          ...corsHeaders,
           ...scultaHeaders,
           'Content-Type': 'model/gltf-binary',
           'Content-Length': artifact.glb.byteLength,
@@ -514,7 +594,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/cad/blueprint.svg') {
         const svgBuf = Buffer.from(artifact.svg, 'utf-8')
         res.writeHead(200, {
-          ...CORS_HEADERS,
+          ...corsHeaders,
           ...scultaHeaders,
           'Content-Type': 'image/svg+xml; charset=utf-8',
           'Content-Length': svgBuf.byteLength,
@@ -526,7 +606,7 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname === '/cad/preview.png') {
         res.writeHead(200, {
-          ...CORS_HEADERS,
+          ...corsHeaders,
           ...scultaHeaders,
           'Content-Type': 'image/png',
           'Content-Length': artifact.png.byteLength,
@@ -537,6 +617,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       sendJson(
+        req,
         res,
         200,
         {
@@ -560,11 +641,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Serve compiled Three.js globe bundle (/hello-globe.js) and NASA 2K textures (/textures/*)
-    await serveStaticFile(res, pathname)
+    await serveStaticFile(req, res, pathname)
   } catch (err) {
     console.error('[hello-world] request error:', err)
-    sendJson(res, 500, {
-      error: err instanceof Error ? err.message : 'Internal orbital fault',
+    sendJson(req, res, 500, {
+      error: 'Internal orbital fault',
     })
   }
 })

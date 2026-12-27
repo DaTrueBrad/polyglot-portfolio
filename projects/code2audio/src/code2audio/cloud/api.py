@@ -35,7 +35,13 @@ from code2audio.cloud.models import (
     UploadUrlResponse,
 )
 from code2audio.cloud.sample import get_sample_audio_path, load_sample_excerpt
-from code2audio.cloud.storage import GCSStorageBackend, LocalStorageBackend, StorageBackend
+from code2audio.cloud.storage import (
+    GCSStorageBackend,
+    LocalStorageBackend,
+    MAX_UPLOAD_BYTES,
+    StorageBackend,
+    validate_job_id,
+)
 from code2audio.utils.workspace import slugify_book_name
 
 logger = logging.getLogger(__name__)
@@ -57,11 +63,39 @@ ALLOWED_GEMINI_MODELS = {
 }
 
 
+DEFAULT_CORS_ORIGINS = [
+    "https://host-app-924816119236.us-central1.run.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
+
+def _parse_cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    if not raw:
+        return list(DEFAULT_CORS_ORIGINS)
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return origins or list(DEFAULT_CORS_ORIGINS)
+
+
 def _extract_client_ip(request: Request) -> str:
+    """Extract proxy-appended client IP (rightmost X-Forwarded-For entry on Cloud Run GFE)."""
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
+
+
+def _validate_job_id_or_400(job_id: str) -> str:
+    try:
+        return validate_job_id(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job identifier.",
+        ) from exc
 
 
 def _extract_bearer(authorization: Optional[str]) -> Optional[str]:
@@ -74,12 +108,17 @@ def _extract_bearer(authorization: Optional[str]) -> Optional[str]:
 
 
 def _to_public_summary(job: JobRecord) -> PublicJobSummary:
+    public_detail = (
+        "Job failed — unlock studio for diagnostic details."
+        if job.state == "failed"
+        else job.current_detail
+    )
     return PublicJobSummary(
         job_id=job.job_id,
         book_label=f"PDF Job #{job.job_id[-6:]}",
         state=job.state,
         progress_percent=job.progress_percent,
-        current_detail=job.current_detail,
+        current_detail=public_detail,
         mode=job.options.mode,
         gemini_model=job.options.gemini_model,
         gpu_accelerator=job.gpu_accelerator,
@@ -139,10 +178,10 @@ def create_app(
 
     api.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=_parse_cors_origins(),
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     def _optional_session(
@@ -298,6 +337,7 @@ def create_app(
         request: Request,
         _session: VerifiedSession = Depends(_require_session),
     ) -> dict[str, object]:
+        job_id = _validate_job_id_or_400(job_id)
         if not isinstance(store, LocalStorageBackend):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -306,9 +346,26 @@ def create_app(
         job = store.load_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found.")
-        payload = await request.body()
+        if job.state != "awaiting_upload":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job is no longer accepting uploads.",
+            )
+        chunks: list[bytes] = []
+        total_size = 0
+        async for part in request.stream():
+            total_size += len(part)
+            if total_size > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"Uploaded PDF exceeds maximum size ({MAX_UPLOAD_BYTES} bytes).",
+                )
+            chunks.append(part)
+        payload = b"".join(chunks)
         if not payload:
             raise HTTPException(status_code=400, detail="Empty PDF upload.")
+        if not payload.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF.")
         written = store.write_local_upload(job_id, payload)
         job.file_size_bytes = written
         job.current_detail = "PDF uploaded locally; ready to enqueue."
@@ -320,6 +377,7 @@ def create_app(
         body: CreateJobRequest,
         _session: VerifiedSession = Depends(_require_session),
     ) -> JobRecord:
+        job_id = _validate_job_id_or_400(body.job_id)
         if body.options.gemini_model not in ALLOWED_GEMINI_MODELS:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -332,25 +390,32 @@ def create_app(
                 detail=f"Maximum concurrent GPU jobs ({max_concurrent}) already active.",
             )
 
-        if not store.input_pdf_exists(body.job_id):
+        existing = store.load_job(job_id)
+        if existing is None:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded PDF not found in storage. Complete the upload before enqueueing.",
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Job not found. Request an upload URL before enqueueing.",
             )
-
-        clean_name = Path(body.filename).name
-        existing = store.load_job(body.job_id)
-        if existing and existing.state in ACTIVE_JOB_STATES:
+        if existing.state != "awaiting_upload":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Job has already been enqueued.",
+                detail="Job has already been enqueued or completed.",
             )
 
+        try:
+            verified_size = store.validate_uploaded_pdf(job_id, max_bytes=MAX_UPLOAD_BYTES)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        clean_name = Path(body.filename).name
         job = JobRecord(
-            job_id=body.job_id,
+            job_id=job_id,
             filename=clean_name,
             book_slug=slugify_book_name(clean_name),
-            file_size_bytes=body.file_size_bytes or (existing.file_size_bytes if existing else 0),
+            file_size_bytes=verified_size,
             state="queued",
             progress_percent=2,
             current_detail="Queued — provisioning Cloud Run NVIDIA L4 GPU Job...",
@@ -362,13 +427,14 @@ def create_app(
         try:
             result = disp.dispatch(job)
         except Exception as exc:
+            logger.exception("GPU dispatch failed for job %s", job.job_id)
             job.state = "failed"
-            job.error = f"GPU dispatch failed: {exc}"
-            job.current_detail = job.error
+            job.error = f"GPU dispatch failed: {type(exc).__name__}"
+            job.current_detail = "GPU dispatch failed."
             store.save_job(job)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Failed to provision GPU job: {exc}",
+                detail="Failed to provision GPU job. Check server logs for details.",
             ) from exc
 
         latest = store.load_job(job.job_id) or job
@@ -406,6 +472,7 @@ def create_app(
         job_id: str,
         session: Optional[VerifiedSession] = Depends(_optional_session),
     ) -> Union[JobRecord, PublicJobSummary]:
+        job_id = _validate_job_id_or_400(job_id)
         job = store.load_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found.")
@@ -420,6 +487,7 @@ def create_app(
         authorization: Optional[str] = Header(default=None),
         _session: VerifiedSession = Depends(_require_session),
     ) -> DownloadUrlResponse:
+        job_id = _validate_job_id_or_400(job_id)
         job = store.load_job(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found.")
@@ -454,6 +522,7 @@ def create_app(
         token: Optional[str] = Query(default=None),
         authorization: Optional[str] = Header(default=None),
     ) -> FileResponse:
+        job_id = _validate_job_id_or_400(job_id)
         if not isinstance(store, LocalStorageBackend):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

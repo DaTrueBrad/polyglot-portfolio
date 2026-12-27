@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 const props = defineProps<{
   tabs: string[] | string; // Handle both array and JSON string
@@ -8,7 +8,22 @@ const props = defineProps<{
 
 const emit = defineEmits(['change']);
 
-const parsedTabs = typeof props.tabs === 'string' ? JSON.parse(props.tabs) : props.tabs;
+const parsedTabs = computed<string[]>(() => {
+  if (Array.isArray(props.tabs)) {
+    return props.tabs.map((item) => String(item));
+  }
+  if (typeof props.tabs === 'string') {
+    try {
+      const parsed = JSON.parse(props.tabs);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item));
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+});
 const currentIndex = ref(props.activeTab || 0);
 
 const selectTab = (index: number) => {
@@ -17,10 +32,12 @@ const selectTab = (index: number) => {
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {
+  const len = parsedTabs.value.length;
+  if (len === 0) return;
   if (e.key === 'ArrowRight') {
-    selectTab((currentIndex.value + 1) % parsedTabs.length);
+    selectTab((currentIndex.value + 1) % len);
   } else if (e.key === 'ArrowLeft') {
-    selectTab((currentIndex.value - 1 + parsedTabs.length) % parsedTabs.length);
+    selectTab((currentIndex.value - 1 + len) % len);
   }
 };
 </script>

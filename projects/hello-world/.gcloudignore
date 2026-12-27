@@ -2,4 +2,9 @@ node_modules
 dist
 .git
 .gitignore
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
 *.log

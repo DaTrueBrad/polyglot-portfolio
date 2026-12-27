@@ -10,11 +10,15 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml config.yaml README.md ./
-COPY assets ./assets
-COPY src ./src
+RUN useradd --system --no-create-home --uid 10001 appuser
+
+COPY --chown=appuser:appuser pyproject.toml config.yaml README.md ./
+COPY --chown=appuser:appuser assets ./assets
+COPY --chown=appuser:appuser src ./src
 
 RUN pip install --no-cache-dir ".[api]"
+
+USER appuser
 
 EXPOSE 8080
 

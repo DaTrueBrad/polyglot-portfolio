@@ -4,7 +4,7 @@ services:
       context: ./projects/design-system
       dockerfile: Dockerfile
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     environment:
       - PORT=8080
     healthcheck:
@@ -18,7 +18,7 @@ services:
       context: ./projects/ml-pipeline
       dockerfile: Dockerfile
     ports:
-      - "8082:8080"
+      - "127.0.0.1:8082:8080"
     environment:
       - PORT=8080
 
@@ -35,7 +35,7 @@ services:
       context: ./projects/task-queue/api
       dockerfile: Dockerfile
     ports:
-      - "8083:8080"
+      - "127.0.0.1:8083:8080"
     environment:
       - PORT=8080
       - REDIS_HOST=task-queue-redis
@@ -61,7 +61,7 @@ services:
       context: ./projects/wasm-lab
       dockerfile: Dockerfile
     ports:
-      - "8084:8080"
+      - "127.0.0.1:8084:8080"
     environment:
       - PORT=8080
     healthcheck:
@@ -75,7 +75,7 @@ services:
       context: ./projects/code2audio
       dockerfile: Dockerfile.api
     ports:
-      - "8085:8080"
+      - "127.0.0.1:8085:8080"
     environment:
       - PORT=8080
       - STUDIO_PASSPHRASE=local-dev-pass
@@ -92,7 +92,7 @@ services:
       context: ./projects/hello-world
       dockerfile: Dockerfile
     ports:
-      - "8086:8080"
+      - "127.0.0.1:8086:8080"
     environment:
       - PORT=8080
     healthcheck:
@@ -106,7 +106,7 @@ services:
       context: .
       dockerfile: host-app/Dockerfile
     ports:
-      - "3000:8080"
+      - "127.0.0.1:3000:8080"
     environment:
       - PORT=8080
       # Browser-facing URLs (resolved by the user's browser, not inside Docker)

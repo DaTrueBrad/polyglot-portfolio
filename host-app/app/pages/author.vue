@@ -57,6 +57,7 @@ function formatRelativeDate(iso: string): string {
 }
 
 function openExternal(url: string) {
+  if (!/^https?:\/\//i.test(url)) return
   if (import.meta.client) {
     window.open(url, '_blank', 'noopener,noreferrer')
   }

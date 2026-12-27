@@ -10,10 +10,13 @@ RUN go mod tidy && \
 
 FROM alpine:3.20
 
-RUN apk --no-cache add ca-certificates
+RUN apk --no-cache add ca-certificates \
+    && adduser -D -H -u 10001 -s /sbin/nologin appuser
 
 WORKDIR /app
-COPY --from=builder /out/worker ./worker
+COPY --from=builder --chown=appuser:appuser /out/worker ./worker
+
+USER appuser
 
 ENV CONCURRENCY=3
 

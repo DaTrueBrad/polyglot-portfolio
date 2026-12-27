@@ -37,8 +37,63 @@ const WORKERS_KEY = 'taskq:workers';
 const WORKER_COUNTS_KEY = 'taskq:worker_counts';
 
 const MAX_JOB_HISTORY = 150;
-const JOB_TTL_SECONDS = 86400; // 24 hours
+const MAX_QUEUE_DEPTH = 100;
+const MAX_TYPE_LENGTH = 48;
+const MAX_PAYLOAD_JSON_BYTES = 8192;
+const JOB_TTL_SECONDS = 600; // 10 minutes
 const WORKER_HEARTBEAT_TTL_MS = 15000;
+
+const DEFAULT_CORS_ORIGINS = [
+  'https://host-app-924816119236.us-central1.run.app',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+];
+
+const ALLOWED_CORS_ORIGINS = new Set(
+  (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+if (ALLOWED_CORS_ORIGINS.size === 0) {
+  for (const origin of DEFAULT_CORS_ORIGINS) {
+    ALLOWED_CORS_ORIGINS.add(origin);
+  }
+}
+
+// Lightweight per-IP sliding-window limiter for mutating routes
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_KEYS = 1024;
+const rateBuckets = new Map<string, number[]>();
+
+function extractClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function isRateLimited(bucketKey: string, maxRequests: number): boolean {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const existing = rateBuckets.get(bucketKey);
+  const kept = existing ? existing.filter((ts) => ts > cutoff) : [];
+  if (kept.length >= maxRequests) {
+    rateBuckets.set(bucketKey, kept);
+    return true;
+  }
+  kept.push(now);
+  if (rateBuckets.has(bucketKey)) {
+    rateBuckets.delete(bucketKey);
+  } else if (rateBuckets.size >= RATE_LIMIT_MAX_KEYS) {
+    const oldest = rateBuckets.keys().next().value;
+    if (oldest !== undefined) rateBuckets.delete(oldest);
+  }
+  rateBuckets.set(bucketKey, kept);
+  return false;
+}
 
 type JobPriority = 'high' | 'normal' | 'low';
 type JobStatus = 'queued' | 'processing' | 'completed' | 'failed';
@@ -76,11 +131,18 @@ interface SerializedJob {
   completed_at: string | null;
 }
 
-// CORS middleware (Access-Control-Allow-Origin: *)
+// CORS middleware restricted to configured portfolio origins
 app.use((req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+  if (ALLOWED_CORS_ORIGINS.has('*')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.method === 'OPTIONS') {
     res.status(204).end();
     return;
@@ -88,7 +150,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '16kb' }));
 
 function generateJobId(): string {
   const ts = Date.now().toString(36).slice(-4);
@@ -329,7 +391,24 @@ app.get('/health', async (_req: Request, res: Response) => {
   }
 });
 
+async function cleanupEvictedJobHashes(): Promise<void> {
+  const evicted = await redis.lrange(JOB_IDS_KEY, MAX_JOB_HISTORY, -1);
+  if (evicted.length === 0) return;
+  const pipe = redis.pipeline();
+  for (const id of evicted) {
+    pipe.del(`${JOB_HASH_PREFIX}${id}`);
+  }
+  pipe.ltrim(JOB_IDS_KEY, 0, MAX_JOB_HISTORY - 1);
+  await pipe.exec();
+}
+
 app.post('/jobs', async (req: Request, res: Response) => {
+  const ip = extractClientIp(req);
+  if (isRateLimited(`enqueue:${ip}`, 30)) {
+    res.status(429).json({ error: 'Rate limit exceeded. Please wait before submitting more jobs.' });
+    return;
+  }
+
   const rawType = req.body?.type;
   if (typeof rawType !== 'string' || !rawType.trim()) {
     res.status(400).json({
@@ -339,9 +418,22 @@ app.post('/jobs', async (req: Request, res: Response) => {
   }
 
   const type = rawType.trim();
+  if (type.length > MAX_TYPE_LENGTH || !/^[a-zA-Z0-9_.:-]+$/.test(type)) {
+    res.status(400).json({
+      error: `Invalid job type (max ${MAX_TYPE_LENGTH} alphanumeric/underscore/hyphen characters).`,
+    });
+    return;
+  }
+
   const priority = normalizePriority(req.body?.priority);
   const delayMs = normalizeDelayMs(req.body?.delay, req.body?.delayMs);
   const payload = parsePayloadInput(req.body?.payload, type, 0);
+  if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_PAYLOAD_JSON_BYTES) {
+    res.status(413).json({
+      error: `Payload exceeds maximum size (${MAX_PAYLOAD_JSON_BYTES} bytes).`,
+    });
+    return;
+  }
 
   const envelope: JobEnvelope = {
     id: generateJobId(),
@@ -353,9 +445,18 @@ app.post('/jobs', async (req: Request, res: Response) => {
   };
 
   try {
+    const currentDepth = await getQueueDepth();
+    if (currentDepth >= MAX_QUEUE_DEPTH) {
+      res.status(429).json({
+        error: `Queue capacity reached (${MAX_QUEUE_DEPTH} pending jobs). Wait for workers to drain.`,
+      });
+      return;
+    }
+
     const pipeline = redis.pipeline();
     const job = enqueueJobToPipeline(pipeline, envelope);
     await pipeline.exec();
+    await cleanupEvictedJobHashes();
 
     console.log(`[API] Enqueued job ${envelope.id} (${envelope.type}, priority=${envelope.priority})`);
     res.status(202).json({
@@ -370,34 +471,49 @@ app.post('/jobs', async (req: Request, res: Response) => {
 });
 
 app.post('/jobs/burst', async (req: Request, res: Response) => {
+  const ip = extractClientIp(req);
+  if (isRateLimited(`burst:${ip}`, 10)) {
+    res.status(429).json({ error: 'Burst rate limit exceeded. Please wait before submitting another burst.' });
+    return;
+  }
+
   const requestedCount = Number(req.body?.count ?? 8);
   const count = Number.isFinite(requestedCount)
     ? Math.min(Math.max(Math.round(requestedCount), 5), 12)
     : 8;
 
-  const burstTypes = ['matrix_compute', 'image_resize', 'webhook_retry', 'email_digest'] as const;
-  const burstPriorities: JobPriority[] = ['high', 'normal', 'normal', 'low'];
-
-  const pipeline = redis.pipeline();
-  const createdJobs: SerializedJob[] = [];
-  const baseTime = Date.now();
-
-  for (let i = 0; i < count; i++) {
-    const type = burstTypes[i % burstTypes.length];
-    const priority = burstPriorities[i % burstPriorities.length];
-    const envelope: JobEnvelope = {
-      id: generateJobId(),
-      type,
-      priority,
-      payload: defaultPayloadForType(type, i),
-      delay_ms: 0,
-      created_at: new Date(baseTime + i).toISOString(),
-    };
-    createdJobs.push(enqueueJobToPipeline(pipeline, envelope));
-  }
-
   try {
+    const currentDepth = await getQueueDepth();
+    if (currentDepth + count > MAX_QUEUE_DEPTH) {
+      res.status(429).json({
+        error: `Queue capacity reached (${currentDepth}/${MAX_QUEUE_DEPTH}). Wait for workers to drain.`,
+      });
+      return;
+    }
+
+    const burstTypes = ['matrix_compute', 'image_resize', 'webhook_retry', 'email_digest'] as const;
+    const burstPriorities: JobPriority[] = ['high', 'normal', 'normal', 'low'];
+
+    const pipeline = redis.pipeline();
+    const createdJobs: SerializedJob[] = [];
+    const baseTime = Date.now();
+
+    for (let i = 0; i < count; i++) {
+      const type = burstTypes[i % burstTypes.length];
+      const priority = burstPriorities[i % burstPriorities.length];
+      const envelope: JobEnvelope = {
+        id: generateJobId(),
+        type,
+        priority,
+        payload: defaultPayloadForType(type, i),
+        delay_ms: 0,
+        created_at: new Date(baseTime + i).toISOString(),
+      };
+      createdJobs.push(enqueueJobToPipeline(pipeline, envelope));
+    }
+
     await pipeline.exec();
+    await cleanupEvictedJobHashes();
     console.log(`[API] Burst enqueued: ${count} jobs`);
     res.status(202).json({
       message: `Burst of ${count} jobs queued`,
@@ -505,7 +621,12 @@ app.get('/jobs', async (req: Request, res: Response) => {
   }
 });
 
-app.delete('/jobs', async (_req: Request, res: Response) => {
+app.delete('/jobs', async (req: Request, res: Response) => {
+  const ip = extractClientIp(req);
+  if (isRateLimited(`clear:${ip}`, 5)) {
+    res.status(429).json({ error: 'Clear history rate limit exceeded. Please try again shortly.' });
+    return;
+  }
   try {
     const jobIds = await redis.lrange(JOB_IDS_KEY, 0, -1);
     let deletedCount = 0;

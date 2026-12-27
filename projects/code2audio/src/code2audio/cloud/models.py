@@ -30,6 +30,17 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+AllowedVoice = Literal[
+    "af_heart",
+    "af_bella",
+    "bf_emma",
+    "am_adam",
+    "am_michael",
+    "bm_george",
+]
+AllowedBitrate = Literal["48k", "64k", "96k", "128k"]
+
+
 class JobOptions(BaseModel):
     """User-configurable pipeline options for an audiobook conversion job."""
 
@@ -37,14 +48,14 @@ class JobOptions(BaseModel):
     preview_chapters: int = Field(default=1, ge=1, le=5)
     preview_max_code: int = Field(default=5, ge=1, le=25)
     gemini_model: str = "gemini-2.5-flash"
-    voice: str = "af_heart"
-    code_voice: str = "am_adam"
+    voice: AllowedVoice = "af_heart"
+    code_voice: AllowedVoice = "am_adam"
     signpost_mode: SignpostMode = "both"
     extract_figures: bool = False
     do_ocr: bool = False
-    bitrate: str = "64k"
-    title: Optional[str] = None
-    author: Optional[str] = None
+    bitrate: AllowedBitrate = "64k"
+    title: Optional[str] = Field(default=None, max_length=200)
+    author: Optional[str] = Field(default=None, max_length=120)
 
 
 class StageSnapshot(BaseModel):
@@ -139,7 +150,7 @@ class UploadUrlResponse(BaseModel):
 
 
 class CreateJobRequest(BaseModel):
-    job_id: str = Field(min_length=6, max_length=64)
+    job_id: str = Field(min_length=6, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     filename: str = Field(min_length=1, max_length=240)
     file_size_bytes: int = Field(default=0, ge=0, le=250 * 1024 * 1024)
     options: JobOptions = Field(default_factory=JobOptions)

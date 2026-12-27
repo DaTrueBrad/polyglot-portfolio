@@ -1,6 +1,7 @@
 server {
     listen ${PORT};
     server_name _;
+    server_tokens off;
 
     root /usr/share/nginx/html;
     index index.html;
@@ -8,7 +9,13 @@ server {
     # Health check endpoint for Docker / Cloud Run
     location = /health {
         access_log off;
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header X-Content-Type-Options "nosniff" always;
         add_header Content-Type text/plain;
+        if ($request_method = OPTIONS) {
+            return 204;
+        }
         return 200 "ok\n";
     }
 
@@ -18,6 +25,7 @@ server {
         add_header Access-Control-Allow-Origin "*" always;
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
         add_header Access-Control-Allow-Headers "Origin, Content-Type, Accept" always;
+        add_header X-Content-Type-Options "nosniff" always;
 
         # Short cache / revalidation so redeploying design-system propagates quickly
         add_header Cache-Control "public, max-age=60, must-revalidate" always;

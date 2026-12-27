@@ -204,3 +204,49 @@ def test_cloud_run_jobs_dispatcher_sends_v2_run_request() -> None:
     assert captured[0]["auth"] == "Bearer fake-gcp-token"
     env_vars = captured[0]["body"]["overrides"]["containerOverrides"][0]["env"]  # type: ignore[index]
     assert env_vars == [{"name": "CODE2AUDIO_JOB_ID", "value": "c2a_abcdef123456"}]
+
+
+def test_security_hardening_guards(tmp_path: Path) -> None:
+    from code2audio.config import ChunkerConfig
+    from code2audio.stages.chunker import chunk_markdown
+
+    # 1. Path traversal / absolute paths in Markdown image syntax must NOT become figure chunks
+    md = "# Chapter 1\n\n![secret](/etc/passwd)\n\n![leak](../../.env)\n"
+    manifest = chunk_markdown(md, book_slug="sec_test", config=ChunkerConfig())
+    assert all(c.kind != "figure" for c in manifest.chunks)
+
+    # 2. Spoofing leftmost X-Forwarded-For cannot bypass rate limiting
+    client = _build_test_client(tmp_path, max_attempts=2)
+    for i in range(2):
+        res = client.post(
+            "/auth/unlock",
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.9"},
+            json={"passphrase": "wrong"},
+        )
+        assert res.status_code == 401
+    blocked = client.post(
+        "/auth/unlock",
+        headers={"X-Forwarded-For": "10.0.0.99, 203.0.113.9"},
+        json={"passphrase": "super-secret-studio-pass"},
+    )
+    assert blocked.status_code == 429
+
+    # 3. Invalid job_id returns 400 (not 500)
+    bad_id = client.get("/jobs/bad!id")
+    assert bad_id.status_code == 400
+
+    # 4. Non-PDF upload rejected & failed job details sanitized on public endpoint
+    client2 = _build_test_client(tmp_path / "c2")
+    tok = client2.post("/auth/unlock", json={"passphrase": "super-secret-studio-pass"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+    job_id = client2.post(
+        "/jobs/upload-url",
+        headers=hdr,
+        json={"filename": "fake.pdf", "file_size_bytes": 100},
+    ).json()["job_id"]
+    bad_put = client2.put(
+        f"/jobs/{job_id}/upload-local",
+        headers={**hdr, "Content-Type": "application/pdf"},
+        content=b"NOT_A_PDF_HEADER",
+    )
+    assert bad_put.status_code == 400

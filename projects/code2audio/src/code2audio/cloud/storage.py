@@ -14,6 +14,15 @@ from code2audio.utils.workspace import write_text_atomic
 
 logger = logging.getLogger(__name__)
 
+MAX_UPLOAD_BYTES = 250 * 1024 * 1024
+
+
+def validate_job_id(job_id: str) -> str:
+    safe = "".join(ch for ch in job_id if ch.isalnum() or ch in ("-", "_"))
+    if not safe or safe != job_id or len(safe) > 64:
+        raise ValueError(f"Invalid job_id: {job_id!r}")
+    return safe
+
 
 class StorageBackend(Protocol):
     """Abstract storage layer shared by the CPU API and GPU Job worker."""
@@ -28,6 +37,8 @@ class StorageBackend(Protocol):
 
     def input_pdf_exists(self, job_id: str) -> bool: ...
 
+    def validate_uploaded_pdf(self, job_id: str, max_bytes: int = MAX_UPLOAD_BYTES) -> int: ...
+
     def generate_upload_url(
         self,
         *,
@@ -35,6 +46,7 @@ class StorageBackend(Protocol):
         content_type: str,
         api_base_url: str,
         expires_in_seconds: int = 900,
+        max_upload_bytes: int = MAX_UPLOAD_BYTES,
     ) -> tuple[str, dict[str, str]]: ...
 
     def generate_download_url(
@@ -66,10 +78,7 @@ class LocalStorageBackend:
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
 
     def _job_dir(self, job_id: str) -> Path:
-        safe = "".join(ch for ch in job_id if ch.isalnum() or ch in ("-", "_"))
-        if not safe or safe != job_id:
-            raise ValueError(f"Invalid job_id: {job_id!r}")
-        return self.jobs_dir / safe
+        return self.jobs_dir / validate_job_id(job_id)
 
     def input_pdf_path(self, job_id: str) -> Path:
         return self._job_dir(job_id) / "input.pdf"
@@ -109,6 +118,21 @@ class LocalStorageBackend:
         path = self.input_pdf_path(job_id)
         return path.is_file() and path.stat().st_size > 0
 
+    def validate_uploaded_pdf(self, job_id: str, max_bytes: int = MAX_UPLOAD_BYTES) -> int:
+        path = self.input_pdf_path(job_id)
+        if not path.is_file():
+            raise ValueError("Uploaded PDF not found in storage.")
+        size = path.stat().st_size
+        if size <= 0:
+            raise ValueError("Uploaded PDF is empty.")
+        if size > max_bytes:
+            raise ValueError(f"Uploaded PDF exceeds maximum allowed size ({max_bytes} bytes).")
+        with path.open("rb") as fh:
+            header = fh.read(5)
+        if header != b"%PDF-":
+            raise ValueError("Uploaded file is not a valid PDF document.")
+        return size
+
     def generate_upload_url(
         self,
         *,
@@ -116,6 +140,7 @@ class LocalStorageBackend:
         content_type: str,
         api_base_url: str,
         expires_in_seconds: int = 900,
+        max_upload_bytes: int = MAX_UPLOAD_BYTES,
     ) -> tuple[str, dict[str, str]]:
         self._job_dir(job_id).mkdir(parents=True, exist_ok=True)
         url = f"{api_base_url.rstrip('/')}/jobs/{job_id}/upload-local"
@@ -182,10 +207,7 @@ class GCSStorageBackend:
         self._bucket = self._client.bucket(bucket_name)
 
     def _blob_path(self, job_id: str, *parts: str) -> str:
-        safe = "".join(ch for ch in job_id if ch.isalnum() or ch in ("-", "_"))
-        if not safe or safe != job_id:
-            raise ValueError(f"Invalid job_id: {job_id!r}")
-        return "/".join(["jobs", safe, *parts])
+        return "/".join(["jobs", validate_job_id(job_id), *parts])
 
     def _sign_url(
         self,
@@ -195,6 +217,7 @@ class GCSStorageBackend:
         expires_in_seconds: int,
         content_type: Optional[str] = None,
         response_disposition: Optional[str] = None,
+        headers: Optional[dict[str, str]] = None,
     ) -> str:
         import google.auth
         from google.auth.transport import requests as auth_requests
@@ -209,6 +232,8 @@ class GCSStorageBackend:
             kwargs["content_type"] = content_type
         if response_disposition:
             kwargs["response_disposition"] = response_disposition
+        if headers:
+            kwargs["headers"] = headers
 
         credentials, _project = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -261,6 +286,21 @@ class GCSStorageBackend:
         blob = self._bucket.blob(self._blob_path(job_id, "input.pdf"))
         return bool(blob.exists())
 
+    def validate_uploaded_pdf(self, job_id: str, max_bytes: int = MAX_UPLOAD_BYTES) -> int:
+        blob = self._bucket.blob(self._blob_path(job_id, "input.pdf"))
+        if not blob.exists():
+            raise ValueError("Uploaded PDF not found in storage.")
+        blob.reload()
+        size = int(blob.size or 0)
+        if size <= 0:
+            raise ValueError("Uploaded PDF is empty.")
+        if size > max_bytes:
+            raise ValueError(f"Uploaded PDF exceeds maximum allowed size ({max_bytes} bytes).")
+        header = blob.download_as_bytes(start=0, end=4)
+        if header != b"%PDF-":
+            raise ValueError("Uploaded file is not a valid PDF document.")
+        return size
+
     def generate_upload_url(
         self,
         *,
@@ -268,14 +308,21 @@ class GCSStorageBackend:
         content_type: str,
         api_base_url: str,
         expires_in_seconds: int = 900,
+        max_upload_bytes: int = MAX_UPLOAD_BYTES,
     ) -> tuple[str, dict[str, str]]:
+        length_range = f"1,{max_upload_bytes}"
+        signed_headers = {"X-Goog-Content-Length-Range": length_range}
         url = self._sign_url(
             self._blob_path(job_id, "input.pdf"),
             method="PUT",
             expires_in_seconds=expires_in_seconds,
             content_type=content_type,
+            headers=signed_headers,
         )
-        return url, {"Content-Type": content_type}
+        return url, {
+            "Content-Type": content_type,
+            "X-Goog-Content-Length-Range": length_range,
+        }
 
     def generate_download_url(
         self,
@@ -308,11 +355,15 @@ class GCSStorageBackend:
 
     def sync_workspace_down(self, job_id: str, workspace_dir: Path) -> None:
         prefix = self._blob_path(job_id, "workspace") + "/"
+        workspace_root = workspace_dir.resolve()
         for blob in self._client.list_blobs(self.bucket_name, prefix=prefix):
             rel = blob.name[len(prefix) :]
             if not rel or rel.endswith("/"):
                 continue
-            target = workspace_dir / rel
+            target = (workspace_root / rel).resolve()
+            if not target.is_relative_to(workspace_root):
+                logger.warning("Skipping out-of-workspace GCS object: %s", blob.name)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             blob.download_to_filename(str(target))
 

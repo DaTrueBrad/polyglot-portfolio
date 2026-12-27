@@ -1,6 +1,7 @@
 server {
     listen ${PORT};
     server_name _;
+    server_tokens off;
 
     root /usr/share/nginx/html;
     index index.html;
@@ -28,6 +29,7 @@ server {
         default_type application/json;
         add_header Access-Control-Allow-Origin "*" always;
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header X-Content-Type-Options "nosniff" always;
         add_header Cache-Control "no-store" always;
         return 200 '{"status":"ok","service":"wasm-lab","target":"wasm32-unknown-unknown"}';
     }
@@ -49,6 +51,7 @@ server {
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
         add_header Access-Control-Allow-Headers "*" always;
         add_header Cross-Origin-Resource-Policy "cross-origin" always;
+        add_header X-Content-Type-Options "nosniff" always;
         add_header Cache-Control "public, max-age=300" always;
         try_files $uri =404;
     }
@@ -66,6 +69,7 @@ server {
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
         add_header Access-Control-Allow-Headers "*" always;
         add_header Cross-Origin-Resource-Policy "cross-origin" always;
+        add_header X-Content-Type-Options "nosniff" always;
         add_header Cache-Control "public, max-age=300" always;
         try_files $uri =404;
     }
@@ -81,6 +85,7 @@ server {
         add_header Access-Control-Allow-Origin "*" always;
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
         add_header Access-Control-Allow-Headers "*" always;
+        add_header X-Content-Type-Options "nosniff" always;
         try_files $uri $uri/ =404;
     }
 }

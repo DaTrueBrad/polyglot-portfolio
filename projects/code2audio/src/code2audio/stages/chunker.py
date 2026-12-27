@@ -18,7 +18,7 @@ from code2audio.utils.workspace import WorkspacePaths, save_manifest, title_from
 logger = logging.getLogger(__name__)
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])")
-_FIGURE_MD_RE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<path>[^)]+)\)$")
+_FIGURE_MD_RE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<path>01_figures/fig_\d{4}\.png)\)$")
 
 
 @dataclass

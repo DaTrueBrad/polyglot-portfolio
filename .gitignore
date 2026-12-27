@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+
+# Node / Nuxt
+node_modules/
+dist/
+.nuxt/
+.output/
+.nitro/
+.cache/
+.data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Rust / Wasm
+target/
+pkg/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
